@@ -7,6 +7,9 @@ ML-DSA-44 with a classical algorithm (ECDSA P-384 or Ed448). A composite
 signature is the concatenation of the two component signatures, and it is
 valid only if both components verify.
 
+The current version is on the IETF Datatracker:
+https://datatracker.ietf.org/doc/draft-huque-dnsop-composite-mldsa/
+
 ## Building
 
 The draft is written in xml2rfc v3 format. With
