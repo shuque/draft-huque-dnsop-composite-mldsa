@@ -1,0 +1,1231 @@
+<?xml version='1.0' encoding='utf-8'?>
+
+<!DOCTYPE rfc>
+
+<rfc xmlns:xi="http://www.w3.org/2001/XInclude"
+        category="std" consensus="true"
+        docName="draft-huque-dnsop-composite-mldsa-00"
+        ipr="trust200902"
+        submissionType="IETF" xml:lang="en"
+        tocInclude="true" tocDepth="3"
+        symRefs="true" sortRefs="true" version="3">
+
+  <!-- ***** FRONT MATTER ***** -->
+
+  <front>
+    <title abbrev="Composite ML-DSA for DNSSEC">Concatenated ML-DSA Composite Signature Algorithms for DNSSEC</title>
+
+    <author fullname="Shumon Huque" initials="S." surname="Huque">
+      <organization>Salesforce</organization>
+      <address>
+        <email>shuque@gmail.com</email>
+      </address>
+    </author>
+
+    <date day="28" month="12" year="2026"/>
+
+    <area>Operations and Management</area>
+    <workgroup>DNSOP Working Group</workgroup>
+    <keyword>DNS</keyword>
+    <keyword>DNSSEC</keyword>
+    <keyword>ML-DSA</keyword>
+    <keyword>Post-Quantum</keyword>
+    <keyword>Hybrid</keyword>
+    <keyword>Composite</keyword>
+
+    <abstract>
+      <t>
+        This document defines two composite signature algorithms for
+        DNSSEC. Each one combines ML-DSA-44 with a classical signature
+        algorithm: ECDSA P-384 with SHA-384, or Ed448. A composite
+        signature is the concatenation of two component signatures over
+        the same data, and it is valid only if both components are valid.
+        A zone signed with a composite algorithm therefore remains secure
+        as long as either component algorithm remains secure. Each
+        component uses the key and signature encoding that DNSSEC already
+        defines for it, so implementations can reuse their existing
+        ML-DSA, ECDSA and EdDSA code.
+      </t>
+    </abstract>
+
+    <note removeInRFC="true">
+      <name>Discussion Venues</name>
+      <t>
+        Discussion of this document takes place on the DNSOP Working Group
+        mailing list (dnsop@ietf.org).
+      </t>
+    </note>
+  </front>
+
+  <middle>
+
+    <section anchor="intro">
+      <name>Introduction</name>
+      <t>
+        The signature algorithms in wide use in DNSSEC today, RSA
+        (<xref target="RFC5702"/>), ECDSA (<xref target="RFC6605"/>) and
+        EdDSA (<xref target="RFC8080"/>), would all be broken by a
+        cryptographically relevant quantum computer: one large enough to
+        run Shor's algorithm against the key sizes in use. No such computer
+        is known to exist today. But moving DNSSEC to new algorithms takes
+        years, across signers, validators and the delegation chain, so the
+        transition needs to start well before one does. ML-DSA
+        (<xref target="FIPS204"/>) is believed to resist such a computer,
+        and its use in DNSSEC with the ML-DSA-44 parameter set is
+        specified as algorithm 18 in <xref target="I-D.westerbaan-dnssec-mldsa"/>.
+      </t>
+      <t>
+        ML-DSA is much younger than the classical algorithms, and the
+        structured lattice problems it rests on have received far less cryptanalytic
+        attention than integer factorization or the elliptic curve discrete
+        logarithm problem. Its implementations are younger still.
+        Vulnerabilities have already been found in several ML-DSA and
+        Dilithium implementations, and <xref target="MLDSA-BUGS"/> shows
+        that small, plausible mistakes in ML-DSA signing code can produce
+        signatures that interoperate with correct implementations and pass
+        typical tests, yet let an attacker who sees a public key and a few
+        signatures recover an equivalent private key and forge signatures in
+        about a second. Many operators will want to deploy ML-DSA alongside
+        a classical algorithm, so that zone data stays protected if either
+        algorithm, or either implementation, is broken, at least until
+        confidence in ML-DSA and its implementations has grown.
+      </t>
+      <t>
+        DNSSEC already allows a zone to be signed with more than one
+        algorithm, but that does not provide this property. <xref
+        target="RFC6840" section="5.11"/> states that "Validators SHOULD
+        accept any single valid path." An attacker who can forge signatures for one of
+        a zone's algorithms can strip the signatures made with the others
+        and present only forged ones. A zone signed with two algorithms is
+        therefore only as strong as the weaker of them, unless validators
+        apply local policy to prevent this (as described, for example, in
+        <xref target="I-D.jabley-dnsop-local-signing-algorithm-policy"/>).
+      </t>
+      <t>
+        No standard rules for algorithm downgrade protection exist today. A
+        future revision of <xref target="I-D.ietf-dnsop-multi-alg-rules"/>
+        intends to introduce them, to address this weakness of "any valid
+        path" validation. Downgrade protection, however, makes the zone's
+        security rest on the algorithm that validators insist on, typically
+        the PQ algorithm alone. It prevents the weaker algorithm from being
+        used against the zone, but it does not make the zone secure as long
+        as either algorithm is.
+      </t>
+      <t>
+        This document instead combines the two algorithms within a single
+        DNSSEC algorithm. A composite DNSKEY holds one public key for each
+        component, and a composite RRSIG holds one signature from each.
+        The composite signature is valid only if both component signatures
+        are valid. To DNSSEC protocol processing, a composite algorithm is
+        an ordinary algorithm, with its own number, and needs no changes to
+        validation rules or to any other part of the protocol.
+      </t>
+      <t>
+        The construction is deliberately simple. Both components sign the
+        same data, the data that DNSSEC already defines for RRSIGs
+        (<xref target="RFC4034" section="3.1.8.1"/>), and their signatures
+        are concatenated. The only change to either component is a fixed
+        ML-DSA context string, which keeps the ML-DSA component of a
+        composite signature from being valid in any other setting. The
+        separation between the two components, and between the composite
+        and its components used alone, otherwise comes from the RRSIG
+        algorithm field, which is part of the signed data. <xref
+        target="Security"/> discusses this, and <xref
+        target="alternatives"/> discusses the alternative of adopting the
+        combiner of composite ML-DSA for X.509 (<xref target="RFC10073"/>).
+      </t>
+      <t>
+        Only the ML-DSA-44 parameter set is used, as in algorithm 18.
+        ML-DSA-44 signatures (2420 octets) and public keys (1312 octets)
+        are already much larger than those of the classical algorithms,
+        and most signed responses that carry them will need TCP (<xref
+        target="sizes"/>). ML-DSA-65 and ML-DSA-87 are larger still:
+        their signatures are 3309 and 4627 octets, and their public keys
+        1952 and 2592 octets. The extra size would fall on every signed
+        RRset, growing zone sizes, signer storage, zone transfers, the
+        memory that caching resolvers need, and the TCP traffic that
+        authoritative servers and resolvers must carry. ML-DSA-44 is already near
+        the limit of what many DNS implementations and operators are
+        likely to handle comfortably, and the larger parameter sets would
+        make adoption less likely.
+      </t>
+      <t>
+        The classical components are ECDSA P-384 and Ed448,
+        not P-256 or Ed25519, for the reasons given in <xref
+        target="classical-choice"/>.
+      </t>
+      <t>
+        This document covers only RRSIGs that carry full signatures. Using
+        composite algorithms with Merkle Tree Ladder mode
+        (<xref target="I-D.kaizer-dnsop-ml-dsa-mtl-dnssec"/>) is out of
+        scope; <xref target="sec-mtl"/> describes the separation issues
+        such a use would raise.
+      </t>
+
+      <section>
+        <name>Requirements Language</name>
+        <t>
+          The key words "<bcp14>MUST</bcp14>", "<bcp14>MUST NOT</bcp14>",
+          "<bcp14>REQUIRED</bcp14>", "<bcp14>SHALL</bcp14>",
+          "<bcp14>SHALL NOT</bcp14>", "<bcp14>SHOULD</bcp14>",
+          "<bcp14>SHOULD NOT</bcp14>", "<bcp14>RECOMMENDED</bcp14>",
+          "<bcp14>NOT RECOMMENDED</bcp14>", "<bcp14>MAY</bcp14>", and
+          "<bcp14>OPTIONAL</bcp14>" in this document are to be interpreted as
+          described in BCP 14 <xref target="RFC2119"/> <xref target="RFC8174"/>
+          when, and only when, they appear in all capitals, as shown here.
+        </t>
+      </section>
+
+      <section>
+        <name>Terminology</name>
+        <dl newline="false" spacing="normal">
+          <dt>Composite algorithm:</dt>
+          <dd>One of the DNSSEC algorithms defined in this document.</dd>
+          <dt>Component:</dt>
+          <dd>
+            One of the two signature algorithms that make up a composite
+            algorithm, or the key or signature produced by it.
+          </dd>
+          <dt>PQ component:</dt>
+          <dd>The ML-DSA-44 component.</dd>
+          <dt>Classical component:</dt>
+          <dd>The ECDSA P-384 or Ed448 component.</dd>
+          <dt>Standalone algorithm:</dt>
+          <dd>
+            A DNSSEC algorithm that uses one of the components on its own:
+            algorithm 14 (ECDSAP384SHA384), 16 (ED448) or 18 (MLDSA44).
+          </dd>
+        </dl>
+        <t>
+          In the terminology of <xref target="RFC9794"/>, the composite
+          algorithms are post-quantum/traditional (PQ/T) hybrid composite
+          schemes: each is exposed as a single DNSSEC algorithm, with one
+          public key and one signature. Signing a zone with algorithm 18
+          and a classical algorithm side by side is instead a PQ/T hybrid
+          protocol with non-composite authentication.
+        </t>
+      </section>
+    </section>
+
+    <section anchor="algorithms">
+      <name>Composite Algorithms</name>
+      <t>
+        This document defines the following composite algorithms. Sizes
+        are in octets.
+      </t>
+      <table anchor="tab-algs">
+        <name>Composite algorithms</name>
+        <thead>
+          <tr>
+            <th>Number</th>
+            <th>Mnemonic</th>
+            <th>Classical component</th>
+            <th>Public key</th>
+            <th>Signature</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>TBD1</td>
+            <td>MLDSA44-ECDSAP384SHA384</td>
+            <td>ECDSA P-384, SHA-384</td>
+            <td>1408</td>
+            <td>2516</td>
+          </tr>
+          <tr>
+            <td>TBD2</td>
+            <td>MLDSA44-ED448</td>
+            <td>Ed448</td>
+            <td>1369</td>
+            <td>2534</td>
+          </tr>
+        </tbody>
+      </table>
+      <t>
+        For comparison, algorithm 18 (ML-DSA-44 alone) has a 1312-octet
+        public key and a 2420-octet signature. The classical component
+        adds 96 octets to the key and to the signature for P-384, and 57
+        octets to the key and 114 to the signature for Ed448.
+      </t>
+      <t>
+        Each composite algorithm has a fixed ML-DSA context string, given
+        in <xref target="tab-ctx"/> and referred to as ctx in the signing
+        and verification procedures (Sections <xref target="signing"
+        format="counter"/> and <xref target="verification"
+        format="counter"/>). Each value is the ASCII encoding of the string
+        shown, without a terminating NUL.
+      </t>
+      <table anchor="tab-ctx">
+        <name>ML-DSA context strings</name>
+        <thead>
+          <tr>
+            <th>Number</th>
+            <th>ctx</th>
+            <th>Length</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>TBD1</td>
+            <td>"DNSSEC-MLDSA44-ECDSAP384SHA384"</td>
+            <td>30</td>
+          </tr>
+          <tr>
+            <td>TBD2</td>
+            <td>"DNSSEC-MLDSA44-ED448"</td>
+            <td>20</td>
+          </tr>
+        </tbody>
+      </table>
+      <t>
+        The context strings name the composite algorithm rather than its
+        number, so that they do not depend on the codepoint IANA assigns.
+      </t>
+    </section>
+
+    <section anchor="dnskey">
+      <name>DNSKEY Resource Records</name>
+      <t>
+        The Public Key field of a composite DNSKEY RR is the concatenation
+        of the two component public keys, PQ component first:
+      </t>
+      <artwork><![CDATA[
+   Public Key = pkPQ || pkT
+]]></artwork>
+      <ul>
+        <li>
+          pkPQ is a 1312-octet ML-DSA-44 public key, produced by
+          ML-DSA.KeyGen (Section 5.1 of <xref target="FIPS204"/>) and encoded
+          as in Section 7.2 of <xref target="FIPS204"/>. This is the same
+          encoding as for algorithm 18.
+        </li>
+        <li>
+          For algorithm TBD1, pkT is a 96-octet ECDSA P-384 public key,
+          encoded as in <xref target="RFC6605" section="4"/>: the X and Y
+          coordinates of the point, each as a 48-octet big-endian integer,
+          with no point-format prefix octet.
+        </li>
+        <li>
+          For algorithm TBD2, pkT is a 57-octet Ed448 public key, encoded as
+          in <xref target="RFC8080" section="3"/>.
+        </li>
+      </ul>
+      <t>
+        The Public Key field has a fixed length for each composite
+        algorithm. A validator <bcp14>MUST</bcp14> treat a composite DNSKEY
+        whose Public Key field has any other length as unusable for
+        validation, as it would a key that fails to parse.
+      </t>
+      <t>
+        The key tag and DS digests of a composite DNSKEY are computed over
+        its RDATA in the usual way (<xref target="RFC4034" section="5"/> and
+        <xref target="RFC4034" section="B"/>).
+      </t>
+    </section>
+
+    <section anchor="rrsig">
+      <name>RRSIG Resource Records</name>
+      <t>
+        The Signature field of a composite RRSIG RR is the concatenation of
+        the two component signatures, PQ component first:
+      </t>
+      <artwork><![CDATA[
+   Signature = sigPQ || sigT
+]]></artwork>
+      <t>
+        Both components sign the same message M: the data to be signed
+        defined in <xref target="RFC4034" section="3.1.8.1"/>, that is, the
+        RRSIG RDATA excluding the Signature field, followed by the RRset in
+        canonical form. As with any RRSIG, the RDATA portion of M includes
+        the Algorithm field, which holds the number of the composite
+        algorithm.
+      </t>
+
+      <section anchor="signing">
+        <name>Signature Generation</name>
+        <t>
+          The signer computes:
+        </t>
+        <artwork><![CDATA[
+   sigPQ = ML-DSA.Sign(skPQ, M, ctx)
+   sigT  = Trad.Sign(skT, M)
+]]></artwork>
+        <ul>
+          <li>
+            ML-DSA.Sign is the "pure" ML-DSA signing algorithm of Section 5.2 of
+            <xref target="FIPS204"/> (not HashML-DSA), with the
+            ML-DSA-44 parameter set and the context string ctx given in
+            <xref target="tab-ctx"/>. sigPQ is the 2420-octet signature,
+            encoded as in Section 7.2 of <xref target="FIPS204"/>.
+          </li>
+          <li>
+            For algorithm TBD1, Trad.Sign is ECDSA with curve P-384 and
+            SHA-384, applied to M as in <xref target="RFC6605"/>. sigT is
+            the 96-octet value r || s, each a 48-octet big-endian integer,
+            as in <xref target="RFC6605" section="4"/>.
+          </li>
+          <li>
+            For algorithm TBD2, Trad.Sign is Ed448 (<xref target="RFC8032"
+            section="5.2"/>) with an empty context string, applied to M as
+            in <xref target="RFC8080"/>. sigT is the 114-octet signature.
+          </li>
+        </ul>
+        <t>
+          The two component signatures can be computed in either order, or
+          in parallel, and by different devices (<xref target="keystores"/>).
+        </t>
+        <t>
+          Signers <bcp14>SHOULD</bcp14> use the hedged variant of ML-DSA
+          signing (Section 3.4 of <xref target="FIPS204"/>). ECDSA signers
+          <bcp14>MUST</bcp14> generate the per-signature value k as
+          required by <xref target="RFC6605"/>; they <bcp14>MAY</bcp14>
+          generate it deterministically as described in <xref
+          target="RFC6979"/>. See <xref target="randomness"/>.
+        </t>
+      </section>
+
+      <section anchor="verification">
+        <name>Signature Verification</name>
+        <t>
+          To verify a composite RRSIG against a composite DNSKEY of the same
+          algorithm, a validator:
+        </t>
+        <ol>
+          <li>
+            Checks that the Signature field has the length given in <xref
+            target="tab-algs"/>. If it does not, the signature is invalid.
+          </li>
+          <li>
+            Splits the Signature field into sigPQ (the first 2420 octets)
+            and sigT (the rest), and the Public Key field into pkPQ (the
+            first 1312 octets) and pkT (the rest).
+          </li>
+          <li>
+            Constructs M from the RRSIG RR and the RRset, as for any other
+            algorithm.
+          </li>
+          <li>
+            Verifies sigPQ with ML-DSA.Verify(pkPQ, M, sigPQ, ctx) (Section 5.3 of
+            <xref target="FIPS204"/>), using the context string ctx
+            of the composite algorithm.
+          </li>
+          <li>
+            Verifies sigT with the classical component's verification
+            algorithm, as for algorithm 14 or 16 respectively.
+          </li>
+        </ol>
+        <t>
+          The composite signature is valid if and only if both component
+          signatures are valid. A validator <bcp14>MUST NOT</bcp14> treat a
+          composite signature as valid when either component fails to
+          verify, whether or not it supports or trusts the other component's
+          algorithm. A validator can check the components in either order
+          and stop at the first failure.
+        </t>
+      </section>
+    </section>
+
+    <section anchor="keys">
+      <name>Key Generation and Key Separation</name>
+      <t>
+        A composite key pair is generated by generating a fresh key pair for
+        each component: an ML-DSA-44 key pair using ML-DSA.KeyGen (Section 5.1 of
+        <xref target="FIPS204"/>), and an ECDSA P-384 or Ed448 key
+        pair as for algorithm 14 or 16.
+      </t>
+      <t>
+        The component keys of a composite key <bcp14>MUST NOT</bcp14> be
+        used in any other way. Another use of a component key could serve
+        as a signing oracle for that component, or expose the key to a
+        compromise that would carry over to the composite (<xref
+        target="sec-reuse"/>). In particular, neither component key
+        may be used:
+      </t>
+      <ul>
+        <li>as the key of a standalone algorithm (14, 16 or 18) DNSKEY;</li>
+        <li>as a component of a different composite key, of the same or a different composite algorithm;</li>
+        <li>in any protocol or application other than DNSSEC.</li>
+      </ul>
+      <t>
+        For the same reason, this requirement also covers key storage. A
+        component private key held in a hardware security module or key
+        management service <bcp14>SHOULD</bcp14> be restricted so that it
+        can be used only by the DNSSEC signer, and not through any
+        general-purpose signing interface available to other
+        applications.
+      </t>
+      <t>
+        A validator cannot detect key reuse in general. A validator
+        <bcp14>MAY</bcp14> treat as unusable a composite DNSKEY whose
+        component public key also appears, as a standalone or composite
+        key, in the same DNSKEY RRset.
+      </t>
+    </section>
+
+    <section anchor="operational">
+      <name>Operational Considerations</name>
+
+      <section anchor="sizes">
+        <name>Response Sizes</name>
+        <t>
+          A composite RRSIG is about 4% larger than an algorithm 18 RRSIG,
+          and a composite DNSKEY about 4% to 7% larger than an algorithm 18
+          DNSKEY. All of the operational considerations of large ML-DSA-44
+          keys and signatures therefore apply. Most signed responses will
+          exceed the recommended maximum DNS message size over UDP (<xref
+          target="RFC9715"/>), and will be truncated and retried over TCP
+          (<xref target="RFC7766"/>). A DNSKEY RRset with a composite KSK,
+          a composite ZSK and one RRSIG is about 5.4 kilobytes.
+        </t>
+      </section>
+
+      <section anchor="compute">
+        <name>Computational Costs</name>
+        <t>
+          A composite signature costs one ML-DSA-44 operation and one
+          classical operation, both to sign and to verify. Where that
+          matters depends on when signatures are made. In a zone signed in
+          advance, each RRset is signed once per re-signing cycle, and
+          signing cost is rarely a concern. Online signers sign responses,
+          positive and negative, at query time, so signing cost limits
+          their throughput and adds to response latency. Online signing is
+          in use today with minimally covering NSEC records (<xref
+          target="RFC4470"/>), minimally covering NSEC3 records (<xref
+          target="RFC7129" section="B"/>), and compact denial of existence
+          (<xref target="RFC9824"/>). Validators verify both components of every composite
+          RRSIG they validate, however the zone is signed.
+        </t>
+        <t>
+          <xref target="tab-timings"/> gives single-core timings from a
+          quick, one-time run of the OpenSSL speed benchmark on each of two
+          platforms. They give a rough sense of the relative costs, and are
+          not a careful study of the performance of these algorithms or
+          their implementations. Platform A is OpenSSL 4.1 on an
+          Apple M4 Max processor (ARM64), and B is OpenSSL 3.5 as packaged
+          for Red Hat Enterprise Linux 9, on a virtual machine with an
+          Intel Xeon Platinum 8259CL processor (x86-64). Composite figures
+          are the sums of their components. Absolute figures, and the
+          ratios between algorithms, vary with the implementation and the
+          processor. On platform B, for example, Ed448 signing was slower
+          than Ed448 verification, and slower than P-384 signing. Some of
+          the differences probably reflect how much optimization each
+          implementation has had, rather than the algorithms themselves.
+          P-256 has dedicated assembly language implementations in OpenSSL;
+          Ed448 is little used; and ML-DSA support in OpenSSL is recent
+          (version 3.5, 2025). As implementations mature, the costs of
+          ML-DSA, P-384 and Ed448 relative to P-256 may fall.
+        </t>
+        <table anchor="tab-timings">
+          <name>Illustrative signing and verification times, in microseconds</name>
+          <thead>
+            <tr>
+              <th>Algorithm</th>
+              <th>Sign (A)</th>
+              <th>Verify (A)</th>
+              <th>Sign (B)</th>
+              <th>Verify (B)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>13 (P-256)</td><td>10</td><td>32</td><td>25</td><td>77</td></tr>
+            <tr><td>14 (P-384)</td><td>98</td><td>210</td><td>290</td><td>650</td></tr>
+            <tr><td>16 (Ed448)</td><td>33</td><td>96</td><td>460</td><td>270</td></tr>
+            <tr><td>18 (ML-DSA-44)</td><td>200</td><td>40</td><td>840</td><td>170</td></tr>
+            <tr><td>TBD1</td><td>300</td><td>250</td><td>1130</td><td>820</td></tr>
+            <tr><td>TBD2</td><td>230</td><td>140</td><td>1300</td><td>440</td></tr>
+          </tbody>
+        </table>
+        <t>
+          Most of a composite's signing cost is ML-DSA-44. In these
+          measurements a composite signature costs about 1.2 to 1.5 times
+          an algorithm 18 signature, but about 20 to 50 times an algorithm
+          13 signature, the algorithm most online signers use today. The
+          larger step is the move to ML-DSA itself. An online signer that
+          instead signs each response with two separate algorithms, such as
+          algorithms 18 and 13, also makes two signatures per response, and
+          the largest part of the cost, the ML-DSA-44 signature, is the
+          same.
+        </t>
+        <t>
+          ML-DSA signing uses rejection sampling, so its signing time
+          varies: the signing loop repeats until a candidate signature is
+          accepted, about 4.25 times on average for ML-DSA-44 (Table 1 of
+          <xref target="FIPS204"/>). Online signers should plan for the
+          tail of this distribution, not only its mean. Caching signatures
+          for repeated responses reduces the load. Where component keys are
+          held in hardware security modules, each composite signature needs
+          two operations, and the modules' ML-DSA throughput may be the
+          limit.
+        </t>
+        <t>
+          For validators, most of the cost of a TBD1 verification is the
+          P-384 component. A TBD1 verification costs about 5 to 6 times an
+          algorithm 18 verification and about 8 to 11 times an algorithm 13
+          one. For TBD2 the figures are about 2.5 to 3.5 and 4 to 6. Here
+          composite and dual signing differ: a validator of a zone signed
+          with two separate algorithms needs to verify only one of them,
+          while a composite requires both, which is the cost of requiring
+          both algorithms to hold. Caching limits the effect on aggregate
+          load, since each RRSIG is verified once per cache fill, but the
+          cost per verification bears on resistance to resource exhaustion
+          attacks. Validators should continue to limit the number of
+          verifications a single response or resolution can cause.
+          Verification cost also bears on the choice of classical component
+          (<xref target="classical-choice"/>).
+        </t>
+        <t>
+          The added computation compared with algorithm 18 alone, up to
+          about 1.5 times for signing and 2.5 to 6 times for verification
+          in these measurements, is probably the strongest operational
+          argument against these composites, particularly for online
+          signers and busy validators. How much of it is inherent in the
+          algorithms is an open question. P-384 and Ed448 are rarely used
+          in DNSSEC today, and less widely used than P-256 in general, so
+          their implementations have had less optimization work. Their
+          costs may fall if they come into wider use.
+        </t>
+      </section>
+
+      <section anchor="multialg">
+        <name>Use with Other Algorithms</name>
+        <t>
+          A composite algorithm provides its security property only to
+          validators that rely on it. If a zone is signed with both a
+          composite algorithm and a standalone classical algorithm, a
+          validator that follows <xref target="RFC6840" section="5.11"/>
+          will accept a valid signature of either algorithm, and an attacker
+          who can forge the standalone algorithm can strip the composite
+          signatures. During a transition to a composite algorithm, a zone
+          signed with both has the security of the standalone algorithm.
+          Once the transition is complete, the zone <bcp14>SHOULD</bcp14>
+          be signed only with the composite algorithm.
+        </t>
+        <t>
+          Validators that support a composite algorithm <bcp14>SHOULD</bcp14>
+          require a valid composite signature when an authenticated DS RRset
+          or trust anchor for the zone lists the composite algorithm, as
+          local policy permits (<xref target="RFC4035" section="5"/>).
+          Standard downgrade protection rules are planned for a future
+          revision of <xref target="I-D.ietf-dnsop-multi-alg-rules"/> (see
+          <xref target="intro"/>); <xref
+          target="I-D.jabley-dnsop-local-signing-algorithm-policy"/>
+          discusses such local policy.
+        </t>
+        <t>
+          A validator that does not support a composite algorithm treats a
+          zone whose DS RRset lists only composite algorithms as insecure
+          (<xref target="RFC4035" section="5.2"/>), as for any other
+          unsupported algorithm.
+        </t>
+        <t>
+          As for any DNSSEC algorithm, the security of a zone's data
+          depends on the algorithms used at every delegation from the
+          trust anchor down to the zone.
+        </t>
+      </section>
+
+      <section anchor="keystores">
+        <name>Key Storage and Signing Devices</name>
+        <t>
+          The two component private keys do not have to be held in the same
+          device. A signer can, for example, hold the ML-DSA key in one
+          hardware security module and the classical key in another, and
+          combine the two signatures. Each device signs M with an unmodified
+          algorithm; the only requirement beyond what algorithms 14, 16 and
+          18 need is that the ML-DSA implementation accepts a context
+          string.
+        </t>
+        <t>
+          The FIPS 204 and FIPS 186-5 (<xref target="FIPS186-5"/>)
+          algorithms are used without modification, so each component can be
+          implemented in a separately validated cryptographic module.
+        </t>
+      </section>
+
+      <section>
+        <name>Private Key Format</name>
+        <t>
+          This section is informative. In the private key file format used
+          by several DNSSEC implementations (see the example in <xref
+          target="I-D.westerbaan-dnssec-mldsa"/>), a composite private key
+          can be represented as a single PrivateKey field containing the
+          32-octet ML-DSA-44 seed followed by the classical private key:
+          the 48-octet P-384 private scalar for algorithm TBD1, or the
+          57-octet Ed448 private key for algorithm TBD2.
+        </t>
+      </section>
+    </section>
+
+    <section anchor="examples">
+      <name>Examples</name>
+      <t>
+        [TODO: Example DNSKEY, DS and RRSIG records for each composite
+        algorithm, in the style of <xref target="RFC6605" section="6"/>,
+        generated with deterministic ML-DSA signing and fixed seeds so that
+        they are reproducible.]
+      </t>
+    </section>
+
+    <section anchor="impl">
+      <name>Implementation Status</name>
+      <t>
+        [RFC Editor: please remove this section before publication.]
+      </t>
+      <t>
+        This section records the status of known implementations of the
+        protocol defined by this specification at the time of posting of
+        this Internet-Draft, and is based on a proposal described in <xref
+        target="RFC7942"/>.
+      </t>
+      <t>
+        There are no known implementations yet.
+      </t>
+    </section>
+
+    <section anchor="Security">
+      <name>Security Considerations</name>
+      <t>
+        The security considerations of <xref target="FIPS204"/>, <xref
+        target="I-D.westerbaan-dnssec-mldsa"/>, <xref target="RFC6605"/> and
+        <xref target="RFC8080"/> apply to the respective components.
+      </t>
+
+      <section anchor="sec-goals">
+        <name>Security Goals</name>
+        <t>
+          A composite algorithm is intended to be existentially unforgeable
+          under chosen-message attack (EUF-CMA) if either component is.
+          Both components sign the same message M. An attacker who forges a
+          composite signature on a message that was never signed therefore
+          has a valid signature on that message for each component, which is
+          a forgery of each component. No assumption is needed beyond the
+          security of the components themselves; in particular, the
+          construction does not depend on the collision resistance of an
+          additional pre-hash.
+        </t>
+        <t>
+          Against an attacker with a cryptographically relevant quantum
+          computer, the classical component provides no security, and the
+          composite is exactly as strong as ML-DSA-44 used with a context
+          string. Against an attacker who has found a weakness in ML-DSA,
+          the composite is as strong as the classical component.
+        </t>
+        <t>
+          The same holds for many implementation flaws. If a bug in a
+          signer's ML-DSA implementation leaks its ML-DSA private key, as in
+          the attacks demonstrated in <xref target="MLDSA-BUGS"/>, an
+          attacker still needs the classical private key to forge a
+          composite signature. Flaws that let an attacker bypass the
+          verifier's checks altogether are an exception; see <xref
+          target="impl-pitfalls"/>.
+        </t>
+      </section>
+
+      <section anchor="sec-separation">
+        <name>Separation of the Components</name>
+        <t>
+          Each component signature in a composite RRSIG is, taken alone, a
+          signature over M by an unmodified algorithm. Two kinds of misuse
+          need to be ruled out:
+        </t>
+        <dl newline="false" spacing="normal">
+          <dt>Lifting:</dt>
+          <dd>
+            An attacker takes one component of a genuine composite signature
+            and presents it as a valid signature in another setting: as a
+            standalone algorithm 14, 16 or 18 RRSIG, or in another protocol.
+          </dd>
+          <dt>Oracle use:</dt>
+          <dd>
+            An attacker induces a signer in some other setting to sign data
+            that can then be used as one component of a composite signature,
+            and forges the other component.
+          </dd>
+        </dl>
+        <t>
+          Within DNSSEC, both are prevented by the RRSIG Algorithm field.
+          Every DNSSEC signer writes its own algorithm number into the RRSIG
+          RDATA before signing, and every validator reconstructs M from the
+          RRSIG it is verifying. A classical component lifted from a
+          composite RRSIG is a signature over data that carries the
+          composite algorithm number, so it fails to verify as an algorithm
+          14 or 16 RRSIG, whose M carries 14 or 16. Conversely, a signer for
+          a standalone algorithm never produces a signature over data
+          carrying a composite algorithm number. This holds for online
+          signers as well: a querier can choose the query name, and in some
+          cases the content of synthesized records, but not the Algorithm
+          field.
+        </t>
+        <t>
+          Composite ML-DSA for X.509 (<xref target="RFC10073"/>) achieves
+          separation instead by prefixing the signed data with a fixed
+          string and an algorithm-specific label. <xref target="RFC10073"
+          section="9.2.3"/> notes that where the signed object itself
+          identifies the signature algorithm, as in X.509, this provides a
+          protocol-level form of the same separation. DNSSEC RRSIG data has
+          this property.
+        </t>
+        <t>
+          The Algorithm field argument covers only signers that construct
+          RRSIG data. Outside DNSSEC, separation depends on the key
+          separation requirement (<xref target="sec-reuse"/>) and, for the
+          PQ component, on the ML-DSA context string (<xref
+          target="sec-ctx"/>).
+        </t>
+      </section>
+
+      <section anchor="sec-reuse">
+        <name>Key Reuse</name>
+        <t>
+          If a component key were also used by something that signs other
+          formats, or arbitrary data, the separation of the classical
+          component would depend on that other use never signing data that
+          parses as RRSIG data with a composite algorithm number. The
+          realistic exposure is not another protocol with a rigid signed
+          format, such as TLS or SSH, but a general-purpose key service in
+          which the same key object is reachable through a "sign these
+          octets" interface by another application. Such a service could be
+          used as an oracle for the classical component.
+        </t>
+        <t>
+          Standalone DNSSEC keys held in such services have the same
+          exposure today: whoever can sign arbitrary data with a key can
+          forge DNSSEC signatures with it. The key separation requirements
+          of <xref target="keys"/> keep the composite algorithms from adding
+          to that exposure. They also keep a compromise of a standalone
+          deployment, such as a key leaked through a flawed signer, from
+          carrying over to a composite one.
+        </t>
+        <t>
+          Unlike <xref target="RFC10073"/>, this construction gives a
+          cautious verifier or key-usage policy no distinctive prefix to
+          check for in the data presented for signing. The closest
+          equivalent is the RRSIG RDATA layout, with the composite algorithm
+          number at a fixed offset.
+        </t>
+      </section>
+
+      <section anchor="sec-ctx">
+        <name>The ML-DSA Context String</name>
+        <t>
+          An ML-DSA signature made with one context string does not verify
+          with any other (Section 5.2 of <xref target="FIPS204"/>). With a
+          fixed, algorithm-specific context string, the PQ component of a
+          composite signature cannot be accepted as an algorithm 18
+          signature (which uses the empty context string), as the PQ
+          component of the other composite algorithm, or as an ML-DSA
+          signature in any protocol that uses a different context string.
+          This separation is at the level of the primitive, and does not
+          depend on the format of the signed data.
+        </t>
+        <t>
+          For RRSIG data, this duplicates the separation that the Algorithm
+          field already provides (<xref target="sec-separation"/>). The
+          context string is defense in depth for the PQ component, covering
+          cases the Algorithm field does not reach. If the PQ component key
+          is also used elsewhere, despite <xref target="keys"/>, the format
+          of RRSIG data no longer protects it, but the context string still
+          does. And some signed formats carry no algorithm number at all.
+          The context string adds no octets to keys or signatures; it only
+          requires an ML-DSA implementation that accepts a context string.
+        </t>
+        <t>
+          The PQ component is the one that will be relied on longest,
+          including after the classical component is broken, so it is the
+          one where this separation matters most. An example of a signed
+          format without an algorithm number is Merkle Tree Ladder mode
+          (<xref target="I-D.kaizer-dnsop-ml-dsa-mtl-dnssec"/>), in which
+          the ML-DSA key signs a ladder of Merkle tree nodes, which has no
+          Algorithm field.
+          There, the context string keeps the PQ component separate from
+          other algorithms, though not from other formats signed by the
+          same key (<xref target="sec-mtl"/>).
+        </t>
+        <t>
+          The classical components get no equivalent protection. ECDSA has
+          no context string. Ed448 does (<xref target="RFC8032"/>), but this
+          document uses the empty context string, as algorithm 16 does.
+          <xref target="alternatives"/> discusses the alternatives.
+        </t>
+      </section>
+
+      <section anchor="sec-mtl">
+        <name>Signed Formats Without an Algorithm Field</name>
+        <t>
+          The argument in <xref target="sec-separation"/> applies only when
+          the data signed is RRSIG data, which carries the composite
+          algorithm number. Some proposed modes sign other formats. In
+          Merkle Tree Ladder mode (<xref
+          target="I-D.kaizer-dnsop-ml-dsa-mtl-dnssec"/>), the signature is
+          over a ladder (flags, series identifier, rung count and rungs),
+          which has no Algorithm field. RRSIG data reaches the signature
+          only through the hashes of the Merkle tree leaves. If a composite
+          algorithm were used in such a mode, a ladder signature would not
+          carry the composite algorithm number, and the RRSIG Algorithm
+          field would provide no separation for it.
+        </t>
+        <t>
+          For the PQ component, the context string still separates its
+          signatures from ML-DSA signatures made with any other context
+          string, including algorithm 18's empty one (<xref
+          target="sec-ctx"/>). The context string is the same for every
+          message a given composite key signs, however, so it does not
+          distinguish a ladder from RRSIG data signed by the same key. The
+          classical component has no context string, and in such a mode
+          its separation would rest entirely on key separation (<xref
+          target="sec-reuse"/>).
+        </t>
+        <t>
+          This is one reason this document does not cover Merkle Tree
+          Ladder mode (<xref target="intro"/>). A specification that uses
+          these composites in such a mode should assign its own algorithm
+          numbers and ML-DSA context strings, and should require component
+          keys that are not also used with the full-signature algorithms
+          defined here.
+        </t>
+      </section>
+
+      <section anchor="sec-suf">
+        <name>Strong Unforgeability</name>
+        <t>
+          The composite algorithms are not strongly unforgeable (SUF-CMA).
+          Given a valid composite signature, an attacker can produce a
+          different valid signature on the same message: ECDSA signatures
+          are malleable, and the components of two valid composite
+          signatures over the same M, with the same key, can be recombined.
+          An online signer using hedged ML-DSA, for example, may produce
+          several signatures over the same M. No such signature
+          authenticates any data that the signer did not sign. Composite
+          ML-DSA for X.509 is not strongly unforgeable either, for the same
+          reasons (<xref target="RFC10073" section="9.2.2"/>).
+        </t>
+        <t>
+          DNSSEC does not depend on strong unforgeability, and algorithms 13
+          and 14 have the same property today. Implementations
+          <bcp14>MUST NOT</bcp14> make security decisions that assume a
+          given RRset and RRSIG RDATA has only one valid Signature field.
+        </t>
+      </section>
+
+      <section anchor="sec-downgrade">
+        <name>Downgrade and Stripping</name>
+        <t>
+          A composite signature cannot be downgraded to one of its
+          components, because validators verify both components, and a
+          component alone is not a valid signature for any algorithm. The
+          composite does not, however, protect a zone that is also signed
+          with a weaker standalone algorithm, against validators that
+          accept any valid path (<xref target="multialg"/>).
+        </t>
+      </section>
+
+      <section anchor="classical-choice">
+        <name>Choice of Classical Components</name>
+        <t>
+          The classical component is there in case ML-DSA turns out to be
+          weaker than expected. For that to be worth its cost, it needs a
+          comfortable margin against classical cryptanalysis for the
+          lifetime of the keys. P-384 and Ed448 target roughly 192-bit and
+          224-bit classical security, against roughly 128 bits for P-256 and
+          Ed25519, and are approved in <xref target="FIPS186-5"/>. Their
+          extra size is small next to the PQ component: a P-384 or Ed448
+          composite signature is 32 or 50 octets (1% or 2%) larger than one
+          using P-256 or Ed25519 would be. Their extra computation is
+          not always small. P-384 verification is several times slower
+          than P-256 verification, and accounts for most of the cost of
+          verifying a TBD1 signature. Ed448 verification costs less, but
+          Ed448 signing was slow on one of the platforms measured (<xref
+          target="compute"/>).
+        </t>
+        <t>
+          Recent public statements by government agencies and industry
+          about advances in cryptanalysis, and a browser vendor's plan to
+          stop trusting certification authorities with P-256 keys, are
+          reasons not to rely on a curve at the 128-bit security level, such
+          as P-256 or Ed25519, as the hedge.
+        </t>
+        <t>
+          Two pairings are defined so that an operator can choose a
+          classical component from either of two curve families, and so
+          that implementations need support only for the ones they choose.
+          [Editor's note: whether two pairings are needed, or one would be
+          enough, is an open issue.]
+        </t>
+      </section>
+
+      <section anchor="randomness">
+        <name>Randomness and Online Signing</name>
+        <t>
+          Sections 3.4 and 3.6 of <xref target="FIPS204"/>
+          discuss hedged and deterministic ML-DSA signing.
+          Deterministic signing makes signatures reproducible, which is
+          useful for test vectors, but makes some fault and side-channel
+          attacks easier. Online signers, which sign data that queriers can
+          influence, are the most exposed. ECDSA signers that generate k
+          randomly need a reliable source of randomness, as for algorithm
+          14.
+        </t>
+      </section>
+
+      <section anchor="impl-pitfalls">
+        <name>Implementation Pitfalls</name>
+        <ul>
+          <li>
+            A validator that verifies only one component, for example
+            because its ML-DSA support is disabled, would reduce the
+            composite to that component. Such a validator <bcp14>MUST</bcp14>
+            instead treat the composite algorithm as unsupported.
+          </li>
+          <li>
+            Length checks (<xref target="dnskey"/>, <xref
+            target="verification"/>) prevent ambiguous splits of the
+            Signature and Public Key fields.
+          </li>
+          <li>
+            A signer whose classical or ML-DSA signing fails <bcp14>MUST
+            NOT</bcp14> publish an RRSIG containing only the other component.
+          </li>
+          <li>
+            A memory-safety flaw in a validator's ML-DSA code, such as a
+            buffer overflow triggered by a crafted key or signature, could
+            give an attacker control of the validator and let it skip the
+            classical check. The composite then gives no more protection
+            than ML-DSA alone. <xref target="MLDSA-BUGS"/> treats this as the
+            main way in which adding new ML-DSA code can weaken a
+            classical-plus-ML-DSA combination. Implementations
+            <bcp14>SHOULD</bcp14> use ML-DSA code that is memory-safe, or
+            isolated from the rest of the validator.
+          </li>
+        </ul>
+      </section>
+    </section>
+
+    <section anchor="IANA">
+      <name>IANA Considerations</name>
+      <t>
+        This document requests that IANA add the following entries to the
+        "DNS Security Algorithm Numbers" registry (<xref
+        target="DNSKEY-IANA"/>), with the column values defined in <xref
+        target="RFC9904"/>.
+      </t>
+      <table anchor="tab-iana">
+        <name>New DNS Security Algorithm Numbers</name>
+        <thead>
+          <tr>
+            <th>Field</th>
+            <th>Value</th>
+            <th>Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Number</td><td>TBD1</td><td>TBD2</td></tr>
+          <tr><td>Description</td><td>ML-DSA-44 with ECDSA P-384 and SHA-384</td><td>ML-DSA-44 with Ed448</td></tr>
+          <tr><td>Mnemonic</td><td>MLDSA44-ECDSAP384SHA384</td><td>MLDSA44-ED448</td></tr>
+          <tr><td>Zone Signing</td><td>Y</td><td>Y</td></tr>
+          <tr><td>Trans. Sec.</td><td>*</td><td>*</td></tr>
+          <tr><td>Use for DNSSEC Signing</td><td>MAY</td><td>MAY</td></tr>
+          <tr><td>Use for DNSSEC Validation</td><td>MAY</td><td>MAY</td></tr>
+          <tr><td>Implement for DNSSEC Signing</td><td>MAY</td><td>MAY</td></tr>
+          <tr><td>Implement for DNSSEC Validation</td><td>MAY</td><td>MAY</td></tr>
+          <tr><td>Reference</td><td>This document</td><td>This document</td></tr>
+        </tbody>
+      </table>
+      <t>
+        * There has been no determination of standardization of the use of
+        these algorithms with Transaction Security.
+      </t>
+    </section>
+
+  </middle>
+
+  <!--  *****BACK MATTER ***** -->
+
+  <back>
+
+    <references>
+      <name>References</name>
+    <references>
+      <name>Normative References</name>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.2119.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.4034.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.4035.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.6605.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.6840.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8032.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8080.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8174.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9904.xml"/>
+      <reference anchor="FIPS204" target="https://doi.org/10.6028/NIST.FIPS.204">
+        <front>
+          <title>Module-Lattice-Based Digital Signature Standard</title>
+          <author>
+            <organization>National Institute of Standards and Technology (NIST)</organization>
+          </author>
+          <date month="August" year="2024"/>
+        </front>
+        <seriesInfo name="FIPS PUB" value="204"/>
+      </reference>
+      <reference anchor="FIPS186-5" target="https://doi.org/10.6028/NIST.FIPS.186-5">
+        <front>
+          <title>Digital Signature Standard (DSS)</title>
+          <author>
+            <organization>National Institute of Standards and Technology (NIST)</organization>
+          </author>
+          <date month="February" year="2023"/>
+        </front>
+        <seriesInfo name="FIPS PUB" value="186-5"/>
+      </reference>
+      <reference anchor="DNSKEY-IANA" target="https://www.iana.org/assignments/dns-sec-alg-numbers">
+        <front>
+          <title>DNS Security Algorithm Numbers</title>
+          <author>
+            <organization>IANA</organization>
+          </author>
+        </front>
+      </reference>
+    </references>
+
+    <references>
+      <name>Informative References</name>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.4470.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.5702.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.6979.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.7129.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.7766.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.7942.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9715.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9794.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9824.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.10073.xml"/>
+      <reference anchor="MLDSA-BUGS" target="https://cr.yp.to/papers/mldsa-20260601.pdf">
+        <front>
+          <title>Exploiting ML-DSA bugs</title>
+          <author fullname="Daniel J. Bernstein" initials="D. J." surname="Bernstein"/>
+          <date day="1" month="June" year="2026"/>
+        </front>
+      </reference>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml-ids/reference.I-D.westerbaan-dnssec-mldsa.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml-ids/reference.I-D.kaizer-dnsop-ml-dsa-mtl-dnssec.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml-ids/reference.I-D.ietf-dnsop-multi-alg-rules.xml"/>
+      <xi:include href="https://bib.ietf.org/public/rfc/bibxml-ids/reference.I-D.jabley-dnsop-local-signing-algorithm-policy.xml"/>
+    </references>
+    </references>
+
+    <section anchor="alternatives">
+      <name>Design Alternatives</name>
+      <t>
+        [RFC Editor: please remove this appendix before publication, or
+        keep it as design rationale, as the working group prefers.]
+      </t>
+      <t>
+        The constructions considered, from least to most separation within
+        the signed message itself, are:
+      </t>
+      <ol type="(%c)">
+        <li>
+          Plain concatenation: as in this document, but with an empty
+          ML-DSA context string. The PQ component is then byte-for-byte an
+          algorithm 18 signature over M, and separation rests entirely on
+          the RRSIG Algorithm field and the key separation requirement.
+        </li>
+        <li>
+          Concatenation with a fixed ML-DSA context string: the construction
+          in this document. It adds primitive-level separation for the PQ
+          component at no cost.
+        </li>
+        <li>
+          As (b), with a fixed Ed448 context string as well. This gives
+          primitive-level separation to both components for algorithm TBD2,
+          but not TBD1, since ECDSA has no context string. The Ed448
+          component would no longer match an algorithm 16 signature, which
+          matters little given the key separation requirement, but support
+          for Ed448 context strings in libraries and hardware security
+          modules would need to be checked.
+        </li>
+        <li>
+          The combiner of <xref target="RFC10073"/>, profiled for DNSSEC.
+          Both components would sign M' = Prefix || Label || len(ctx) ||
+          ctx || PH(M), where ctx is the application context string of
+          <xref target="RFC10073"/> (not the ctx of <xref
+          target="tab-ctx"/>), with a DNSSEC-specific Label, and the ML-DSA
+          component would use the Label as its context string. <xref
+          target="RFC10073"/> defines no ML-DSA-44 pairing with P-384 or
+          Ed448, so new Labels and pre-hash choices would be needed, and its
+          DER encodings of ECDSA signatures and its public key formats would
+          be replaced by the DNSSEC ones. It gives both components a
+          distinctive prefix, and passes only a short digest to signing
+          devices. The cost is a prefix and pre-hash step that signers
+          and validators must implement in addition to the standalone
+          algorithms, and that signing devices see only as a digest.
+        </li>
+      </ol>
+      <t>
+        This document chooses (b). Within DNSSEC the RRSIG Algorithm field
+        already provides the separation that (d)'s Prefix and Label
+        provide, (b) protects the component that matters most in the long
+        term, and it reuses existing DNSSEC algorithm implementations most
+        directly. (d) remains the fallback if review finds the separation
+        argument insufficient.
+      </t>
+    </section>
+
+    <section anchor="open-issues">
+      <name>Open Issues</name>
+      <t>
+        [RFC Editor: please remove this appendix before publication.]
+      </t>
+      <ul>
+        <li>Whether to define both pairings, or only one.</li>
+        <li>Whether to use a fixed Ed448 context string (<xref target="alternatives"/>, variant (c)).</li>
+        <li>
+          The values of the ML-DSA context strings, and whether to use one
+          per composite algorithm (as here) or a single one for all.
+        </li>
+        <li>
+          Whether a pairing with a classical component that is not
+          elliptic-curve based, such as RSA, is worth its size, as a hedge
+          against advances specific to elliptic curves.
+        </li>
+        <li>
+          Support for ML-DSA context strings in cryptographic libraries,
+          hardware security modules and PKCS #11 interfaces.
+        </li>
+        <li>Examples and test vectors (<xref target="examples"/>).</li>
+        <li>
+          Timings from more implementations and platforms, including
+          optimized ML-DSA implementations, and how far the costs of
+          P-384 and Ed448 reflect implementation maturity rather than the
+          algorithms (<xref target="compute"/>).
+        </li>
+        <li>Use of composite algorithms in Merkle Tree Ladder mode.</li>
+        <li>
+          Whether composites with other PQ algorithms, such as FN-DSA once
+          it is standardized, belong in this document or in separate ones.
+        </li>
+        <li>
+          Whether to require downgrade protection for composite algorithms
+          in this document, or to leave it to the multiple algorithm rules
+          work (<xref target="multialg"/>).
+        </li>
+      </ul>
+    </section>
+
+    <section anchor="acks" numbered="false">
+      <name>Acknowledgements</name>
+      <t>
+        The construction draws on the analysis in <xref target="RFC10073"/>.
+      </t>
+    </section>
+
+    <section numbered="false">
+      <name>Change History</name>
+      <t>[RFC Editor: please remove this section before publication.]</t>
+      <dl>
+        <dt>draft-huque-dnsop-composite-mldsa-00</dt>
+        <dd>Initial version.</dd>
+      </dl>
+    </section>
+
+  </back>
+
+</rfc>
