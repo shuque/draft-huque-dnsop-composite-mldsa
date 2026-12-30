@@ -14,7 +14,7 @@ import re
 import subprocess
 import tempfile
 import sys
-from typing import Dict, List, NamedTuple, Optional
+from typing import Callable, Dict, List, NamedTuple, Optional, Union
 
 import dns.dnssec
 import dns.name
@@ -325,12 +325,15 @@ def _rrsig_text(rrsig) -> str:
 
 
 def make_vector(key: CompositeKey, *, name: str, expect: str, reason: str,
-                dnskey=None, sig_override: Optional[bytes] = None,
+                dnskey=None, sig_override: Union[None, bytes,
+                                    Callable[[bytes], bytes]] = None,
                 openssl: Optional[str] = None) -> dict:
     """Build one vector.
 
     dnskey replaces the DNSKEY published (and used for the key tag and
-    DS); sig_override replaces the signature octets. With neither, the
+    DS); sig_override replaces the signature octets, either as bytes
+    or as a callable taking this vector's M and returning them (so a
+    defective signature can be made over the vector's own M). With neither, the
     vector's signature is regenerable from the seeds (deterministic).
     """
     if dnskey is None:
@@ -343,6 +346,8 @@ def make_vector(key: CompositeKey, *, name: str, expect: str, reason: str,
     msg = signed_data(template, (owner, rds))
     if sig_override is None:
         sig = composite_sign(key, msg, openssl or find_openssl())
+    elif callable(sig_override):
+        sig = sig_override(msg)
     else:
         sig = sig_override
     rrsig = _rrsig_template(key.params.number, tag, sig)
@@ -366,6 +371,51 @@ def make_vector(key: CompositeKey, *, name: str, expect: str, reason: str,
     }
 
 
+def _negatives(key: CompositeKey, openssl: str) -> list:
+    """(suffix, reason, sig_override, dnskey) for each negative vector."""
+    p = key.params
+    other = [q for n, q in sorted(ALGORITHMS.items()) if n != p.number][0]
+
+    def parts(msg, ctx=None):
+        sig_pq = mldsa_sign(key.mldsa_seed, msg,
+                            p.ctx if ctx is None else ctx, openssl)
+        return sig_pq, classical_sign(p, key.classical, msg)
+
+    def flip(data, index):
+        out = bytearray(data)
+        out[index] ^= 0x01
+        return bytes(out)
+
+    def good(msg):
+        return b"".join(parts(msg))
+
+    short_key = dns.rdtypes.ANY.DNSKEY.DNSKEY(
+        dns.rdataclass.IN, dns.rdatatype.DNSKEY, DNSKEY_FLAGS, 3,
+        p.number, key.public_key[:-1])
+    return [
+        ("empty-ctx", "§4.2 step 4: ML-DSA half made with the empty "
+         "context string (as for algorithm 18)",
+         lambda m: parts(m, b"")[0] + parts(m)[1], None),
+        ("other-ctx", "§4.2 step 4: ML-DSA half made with the context "
+         "string of algorithm %d" % other.number,
+         lambda m: parts(m, other.ctx)[0] + parts(m)[1], None),
+        ("swapped", "§4.2 step 4: halves swapped (sigT || sigPQ)",
+         lambda m: (lambda pq, t: t + pq)(*parts(m)), None),
+        ("bad-classical", "§4.2 step 5: classical half corrupted, "
+         "ML-DSA half valid",
+         lambda m: (lambda pq, t: pq + flip(t, -1))(*parts(m)), None),
+        ("bad-mldsa", "§4.2 step 4: ML-DSA half corrupted, classical "
+         "half valid",
+         lambda m: (lambda pq, t: flip(pq, 0) + t)(*parts(m)), None),
+        ("sig-short", "§4.2 step 1: signature length, one octet short",
+         lambda m: good(m)[:-1], None),
+        ("sig-long", "§4.2 step 1: signature length, one octet long",
+         lambda m: good(m) + b"\x00", None),
+        ("key-short", "§3: DNSKEY public key one octet short; the "
+         "signature is valid for this RRSIG", good, short_key),
+    ]
+
+
 def build_all(openssl: str) -> dict:
     algorithms = []
     vectors = []
@@ -385,6 +435,17 @@ def build_all(openssl: str) -> dict:
                                 rr["rrsig"].signature):
             raise RuntimeError("self-check failed for %s" % vec["name"])
         vectors.append(vec)
+        for suffix, reason, override, dnskey in _negatives(key, openssl):
+            neg = make_vector(
+                key, name="%d-%s" % (num, suffix), expect="invalid",
+                reason=reason, dnskey=dnskey, sig_override=override,
+                openssl=openssl)
+            rr = _rr_fields(neg)
+            if composite_verify(p, rr["dnskey"].key,
+                                bytes.fromhex(neg["signed_data_hex"]),
+                                rr["rrsig"].signature):
+                raise RuntimeError("negative %s verified" % neg["name"])
+            vectors.append(neg)
     return {"format": 1, "algorithms": algorithms, "vectors": vectors}
 
 

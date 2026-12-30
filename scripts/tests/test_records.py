@@ -48,14 +48,17 @@ def test_document_shape(doc):
     assert doc["format"] == 1
     assert [a["number"] for a in doc["algorithms"]] == [238, 239]
     assert doc["algorithms"][0]["ctx"] == "DNSSEC-MLDSA44-ECDSAP384SHA384"
-    assert [v["name"] for v in doc["vectors"]] == ["238-example",
-                                                   "239-example"]
-    for v in doc["vectors"]:
-        assert v["expect"] == "valid" and v["deterministic"] is True
+    positives = [v for v in doc["vectors"] if v["expect"] == "valid"]
+    assert [v["name"] for v in positives] == ["238-example",
+                                              "239-example"]
+    for v in positives:
+        assert v["deterministic"] is True
 
 
 def test_positive_vectors_verify(doc):
     for vec in doc["vectors"]:
+        if vec["expect"] != "valid":
+            continue
         params = cv.ALGORITHMS[vec["algorithm"]]
         dnskey = _rr_rdata(dns.rdatatype.DNSKEY, vec["dnskey"])
         rrsig = _rr_rdata(dns.rdatatype.RRSIG, vec["rrsig"])
