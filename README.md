@@ -24,3 +24,20 @@ in the draft's Computational Costs section, with `openssl speed` (OpenSSL
 3.5 or later):
 
     sh scripts/sigspeed.sh [path-to-openssl] [seconds-per-test]
+
+## Test vectors
+
+`scripts/composite_vectors.py` generates the examples in Section 7 of the
+draft (`scripts/vectors/section7.txt`) and the machine-readable test
+vectors, including negative ones (`scripts/vectors/vectors.json`). It needs
+Python 3.9 or later, dnspython, cryptography, and the OpenSSL command-line
+tool, version 3.5 or later (set `OPENSSL` to its path if `openssl` on your
+PATH is older or is LibreSSL):
+
+    python3 -I scripts/composite_vectors.py
+
+`scripts/verify` is an independent verifier written in Go. It checks every
+vector in `vectors.json` and regenerates the deterministic signatures to
+compare them. It needs Go 1.27 (it uses `crypto/mldsa`):
+
+    cd scripts/verify && go run .
