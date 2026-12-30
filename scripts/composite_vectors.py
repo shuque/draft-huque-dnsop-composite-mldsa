@@ -5,14 +5,25 @@ Python 3.9 syntax; needs dnspython, cryptography (with ML-DSA) and an
 OpenSSL >= 3.5 command line tool (for deterministic ML-DSA signing).
 """
 
+import argparse
 import base64
 import hashlib
+import json
 import os
 import re
 import subprocess
 import tempfile
-from typing import Dict, NamedTuple
+import sys
+from typing import Dict, List, NamedTuple, Optional
 
+import dns.dnssec
+import dns.name
+import dns.rdata
+import dns.rdataclass
+import dns.rdataset
+import dns.rdatatype
+import dns.rdtypes.ANY.DNSKEY
+import dns.rdtypes.ANY.RRSIG
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed448, mldsa
 from cryptography.hazmat.primitives.asymmetric.utils import (
@@ -248,3 +259,226 @@ def composite_verify(params: AlgParams, public_key: bytes, msg: bytes,
         return True
     except Exception:
         return False
+
+
+# --------------------------------------------------------------------------
+# Example inputs (fixed, published in the draft)
+# --------------------------------------------------------------------------
+
+OWNER = "example.com."
+TTL = 3600
+DNSKEY_FLAGS = 257
+RRSET_LINES = ["example.com. 3600 IN MX 10 mail.example.com."]
+RRSIG_LABELS = 2
+RRSIG_EXPIRATION = 1440021600
+RRSIG_INCEPTION = 1438207200
+SIGNER = "example.com."
+ARTWORK_INDENT = 13
+ARTWORK_CHUNK = 54      # per line: 13 + 54 + 2 (closing " )") = 69
+
+
+def _example_rdataset() -> dns.rdataset.Rdataset:
+    rds = dns.rdataset.Rdataset(dns.rdataclass.IN, dns.rdatatype.MX, TTL)
+    for line in RRSET_LINES:
+        rds.add(dns.rdata.from_text(dns.rdataclass.IN, dns.rdatatype.MX,
+                                    line.split(None, 4)[4]))
+    return rds
+
+
+# --------------------------------------------------------------------------
+# Records
+# --------------------------------------------------------------------------
+
+def make_dnskey(key: CompositeKey) -> dns.rdtypes.ANY.DNSKEY.DNSKEY:
+    return dns.rdtypes.ANY.DNSKEY.DNSKEY(
+        dns.rdataclass.IN, dns.rdatatype.DNSKEY, DNSKEY_FLAGS, 3,
+        key.params.number, key.public_key)
+
+
+def _rrsig_template(algorithm: int, key_tag: int, signature: bytes):
+    return dns.rdtypes.ANY.RRSIG.RRSIG(
+        dns.rdataclass.IN, dns.rdatatype.RRSIG, dns.rdatatype.MX,
+        algorithm, RRSIG_LABELS, TTL, RRSIG_EXPIRATION, RRSIG_INCEPTION,
+        key_tag, dns.name.from_text(SIGNER), signature)
+
+
+def signed_data(rrsig_template, rrset) -> bytes:
+    """M of RFC 4034 section 3.1.8.1 (names lowercased per 6.2).
+
+    rrset is an RRset or a (name, rdataset) tuple. This is the only use
+    of dnspython's private _make_rrsig_signature_data.
+    """
+    return dns.dnssec._make_rrsig_signature_data(rrset, rrsig_template)
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _rrsig_text(rrsig) -> str:
+    """One-line RRSIG RR; times are numeric (epoch), as in westerbaan."""
+    return "%s %d IN RRSIG %s %d %d %d %d %d %d %s %s" % (
+        OWNER, TTL, dns.rdatatype.to_text(rrsig.type_covered),
+        rrsig.algorithm, rrsig.labels, rrsig.original_ttl,
+        rrsig.expiration, rrsig.inception, rrsig.key_tag,
+        rrsig.signer.to_text(), _b64(rrsig.signature))
+
+
+def make_vector(key: CompositeKey, *, name: str, expect: str, reason: str,
+                dnskey=None, sig_override: Optional[bytes] = None,
+                openssl: Optional[str] = None) -> dict:
+    """Build one vector.
+
+    dnskey replaces the DNSKEY published (and used for the key tag and
+    DS); sig_override replaces the signature octets. With neither, the
+    vector's signature is regenerable from the seeds (deterministic).
+    """
+    if dnskey is None:
+        dnskey = make_dnskey(key)
+    tag = dns.dnssec.key_id(dnskey)
+    owner = dns.name.from_text(OWNER)
+    ds = dns.dnssec.make_ds(owner, dnskey, "SHA256")
+    rds = _example_rdataset()
+    template = _rrsig_template(key.params.number, tag, b"")
+    msg = signed_data(template, (owner, rds))
+    if sig_override is None:
+        sig = composite_sign(key, msg, openssl or find_openssl())
+    else:
+        sig = sig_override
+    rrsig = _rrsig_template(key.params.number, tag, sig)
+    return {
+        "name": name,
+        "algorithm": key.params.number,
+        "expect": expect,
+        "reason": reason,
+        "mldsa_seed_hex": key.mldsa_seed.hex(),
+        "classical_private_hex": key.classical.hex(),
+        "private_key_file": key.private_key_file(),
+        "dnskey": "%s %d IN DNSKEY %d %d %d %s" % (
+            OWNER, TTL, dnskey.flags, dnskey.protocol, dnskey.algorithm,
+            _b64(dnskey.key)),
+        "ds": "%s %d IN DS %s" % (OWNER, TTL, ds.to_text().lower()),
+        "rrset": list(RRSET_LINES),
+        "rrsig": _rrsig_text(rrsig),
+        "signed_data_hex": msg.hex(),
+        "deterministic": sig_override is None
+        and dnskey.key == key.public_key,
+    }
+
+
+def build_all(openssl: str) -> dict:
+    algorithms = []
+    vectors = []
+    for num, p in sorted(ALGORITHMS.items()):
+        algorithms.append({
+            "number": num, "mnemonic": p.mnemonic,
+            "ctx": p.ctx.decode("ascii"), "classical": p.classical,
+            "pub_len": p.pub_len, "sig_len": p.sig_len})
+        key = CompositeKey.example(p)
+        vec = make_vector(
+            key, name="%d-example" % num, expect="valid",
+            reason="valid composite signature over the example RRset",
+            openssl=openssl)
+        rr = _rr_fields(vec)
+        if not composite_verify(p, rr["dnskey"].key,
+                                bytes.fromhex(vec["signed_data_hex"]),
+                                rr["rrsig"].signature):
+            raise RuntimeError("self-check failed for %s" % vec["name"])
+        vectors.append(vec)
+    return {"format": 1, "algorithms": algorithms, "vectors": vectors}
+
+
+# --------------------------------------------------------------------------
+# Output
+# --------------------------------------------------------------------------
+
+def _rr_fields(vec: dict) -> dict:
+    def rd(rdtype, line):
+        return dns.rdata.from_text(dns.rdataclass.IN, rdtype,
+                                   line.split(None, 4)[4])
+    return {"dnskey": rd(dns.rdatatype.DNSKEY, vec["dnskey"]),
+            "ds": rd(dns.rdatatype.DS, vec["ds"]),
+            "rrsig": rd(dns.rdatatype.RRSIG, vec["rrsig"])}
+
+
+def _wrap(text: str, first_prefix: str, indent: int = ARTWORK_INDENT,
+          chunk: int = ARTWORK_CHUNK) -> List[str]:
+    pieces = [text[i:i + chunk] for i in range(0, len(text), chunk)]
+    lines = [first_prefix + pieces[0]]
+    lines += [" " * indent + piece for piece in pieces[1:]]
+    return lines
+
+
+def _artwork_private_key(vec: dict) -> List[str]:
+    lines = vec["private_key_file"].splitlines()
+    value = lines[2].split(": ", 1)[1]
+    return lines[:2] + _wrap(value, "PrivateKey: ", indent=12)
+
+
+def _artwork_algorithm(vec: dict) -> str:
+    p = ALGORITHMS[vec["algorithm"]]
+    rr = _rr_fields(vec)
+    dnskey, ds, rrsig = rr["dnskey"], rr["ds"], rr["rrsig"]
+    out = ["; Algorithm %d (%s)" % (p.number, p.mnemonic), ""]
+    out += _artwork_private_key(vec) + [""]
+    out += ["%s %d IN DNSKEY %d %d %d (" % (
+        OWNER, TTL, dnskey.flags, dnskey.protocol, dnskey.algorithm)]
+    out += _wrap(_b64(dnskey.key), " " * ARTWORK_INDENT)
+    out[-1] += " )"
+    out += [""]
+    head = "%s %d IN DS %d %d %d (" % (OWNER, TTL, ds.key_tag,
+                                       ds.algorithm, ds.digest_type)
+    out += [head] + _wrap(ds.digest.hex(), " " * ARTWORK_INDENT)
+    out[-1] += " )"
+    out += ["", vec["rrset"][0], ""]
+    out += ["%s %d IN RRSIG %s %d %d %d (" % (
+        OWNER, TTL, dns.rdatatype.to_text(rrsig.type_covered),
+        rrsig.algorithm, rrsig.labels, rrsig.original_ttl)]
+    out += [" " * ARTWORK_INDENT + "%d %d %d %s" % (
+        rrsig.expiration, rrsig.inception, rrsig.key_tag,
+        rrsig.signer.to_text())]
+    out += _wrap(_b64(rrsig.signature), " " * ARTWORK_INDENT)
+    out[-1] += " )"
+    return "\n".join(out) + "\n"
+
+
+def section7_text(doc: dict) -> str:
+    """Artwork for the draft: one block per positive vector.
+
+    Each block starts with a line "; Algorithm N (MNEMONIC)"; blocks
+    are separated by one blank line.
+    """
+    blocks = [_artwork_algorithm(v) for v in doc["vectors"]
+              if v["expect"] == "valid"]
+    return "\n".join(blocks)
+
+
+def write_outputs(doc: dict, out_dir: str) -> None:
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "vectors.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    with open(os.path.join(out_dir, "section7.txt"), "w",
+              encoding="utf-8") as fh:
+        fh.write(section7_text(doc))
+
+
+def main(argv=None) -> int:
+    default_out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "vectors")
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--out-dir", default=default_out,
+                    help="output directory (default: scripts/vectors)")
+    args = ap.parse_args(argv)
+    try:
+        doc = build_all(find_openssl())
+    except OpenSSLError as exc:
+        sys.stderr.write("error: %s\n" % exc)
+        return 1
+    write_outputs(doc, args.out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
