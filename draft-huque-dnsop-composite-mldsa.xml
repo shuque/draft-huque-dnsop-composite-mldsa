@@ -682,13 +682,17 @@
       </t>
       <t>
         The examples use algorithm numbers 238 and 239, in place of TBD1
-        and TBD2. These values are taken from the First Come First Served
-        experimental range (228-243) proposed in <xref
+        and TBD2. <xref target="RFC4034" section="A.1.1"/> defines
+        algorithm 253 (PRIVATEDNS) for private algorithms, which are
+        identified by a domain name at the start of the public key and
+        signature fields. PRIVATEDNS is not well supported in the field,
+        so the examples instead take their values from the First Come
+        First Served experimental range (228-243) proposed in <xref
         target="I-D.johani-dnsop-dnssec-alg-experimental-range"/>. That
         draft has expired and no such registry exists, so the values are
         squatted: they are used without any assignment, because the
-        proposed range was never created. They will be replaced, and the examples
-        regenerated, when IANA assigns the numbers (<xref
+        proposed range was never created. They will be replaced, and the
+        examples regenerated, when IANA assigns the numbers (<xref
         target="IANA"/>).
       </t>
       <t>

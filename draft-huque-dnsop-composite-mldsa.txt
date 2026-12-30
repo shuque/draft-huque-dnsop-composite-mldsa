@@ -91,7 +91,7 @@ Table of Contents
      6.5.  Private Key Format  . . . . . . . . . . . . . . . . . . .  12
    7.  Examples  . . . . . . . . . . . . . . . . . . . . . . . . . .  12
      7.1.  MLDSA44-ECDSAP384SHA384 (238) . . . . . . . . . . . . . .  13
-     7.2.  MLDSA44-ED448 (239) . . . . . . . . . . . . . . . . . . .  15
+     7.2.  MLDSA44-ED448 (239) . . . . . . . . . . . . . . . . . . .  16
    8.  Implementation Status . . . . . . . . . . . . . . . . . . . .  18
    9.  Security Considerations . . . . . . . . . . . . . . . . . . .  18
      9.1.  Security Goals  . . . . . . . . . . . . . . . . . . . . .  19
@@ -681,13 +681,16 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
    guidance in Section 9.9.
 
    The examples use algorithm numbers 238 and 239, in place of TBD1 and
-   TBD2.  These values are taken from the First Come First Served
-   experimental range (228-243) proposed in
-   [I-D.johani-dnsop-dnssec-alg-experimental-range].  That draft has
-   expired and no such registry exists, so the values are squatted: they
-   are used without any assignment, because the proposed range was never
-   created.  They will be replaced, and the examples regenerated, when
-   IANA assigns the numbers (Section 10).
+   TBD2.  Appendix A.1.1 of [RFC4034] defines algorithm 253 (PRIVATEDNS)
+   for private algorithms, which are identified by a domain name at the
+   start of the public key and signature fields.  PRIVATEDNS is not well
+   supported in the field, so the examples instead take their values
+   from the First Come First Served experimental range (228-243)
+   proposed in [I-D.johani-dnsop-dnssec-alg-experimental-range].  That
+   draft has expired and no such registry exists, so the values are
+   squatted: they are used without any assignment, because the proposed
+   range was never created.  They will be replaced, and the examples
+   regenerated, when IANA assigns the numbers (Section 10).
 
    The layout of the private key files and records below is not
    standardized.  Long lines are wrapped for presentation.  In an actual
@@ -719,9 +722,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 Ete81vgCiz/jMlrpDzrdpNQoUlPA77aGLyujLljefSG1iM6B1VfL2Z
                 2dTszx9VmkXvJliWLjr2lO7eslgqgWDlSCztmyUpHMyxXMVIvYz4tF
                 +ct6ZNmHam1zDAUdwZXsLWSWXb0RKCnoIPBc1hOd+dvqviC7SZGMvi
-                RBlsjb325HIiAqRYcM/jvMO+fFBtCI2KHrMmsFuKP5HHGqUpCdeDP9
-                6c5Zk4ytKzPD0jQGGpgKRNlO7c9KJhydZ71KEctH8D6su+vLoxkRrR
-                MxVdCt54cOF0pZFFLRoDMFxAIidk/2BTACPDStc3bHsx2QsGD4AC6b
 
 
 
@@ -730,6 +730,9 @@ Huque                      Expires 3 July 2027                 [Page 13]
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
 
+                RBlsjb325HIiAqRYcM/jvMO+fFBtCI2KHrMmsFuKP5HHGqUpCdeDP9
+                6c5Zk4ytKzPD0jQGGpgKRNlO7c9KJhydZ71KEctH8D6su+vLoxkRrR
+                MxVdCt54cOF0pZFFLRoDMFxAIidk/2BTACPDStc3bHsx2QsGD4AC6b
                 yxg0v5U5fwmWgoPBBEqvdQXTvb1Dc5Miw+YHzlXomJqQ4CFp20HXmc
                 G+rBsNZmgIUhdx6tqgIkyNsEYexURHQLNQg+utcGIPkq78/3eYNaPD
                 mhzVSKySythof7N37CdMG35KdTnSLeB54axP2nePuYBXcpTg3eLOy2
@@ -775,9 +778,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 hgOOwScNuNDPZtH6HzkrXVoHXhdM3bbNJgJt8CkPo2TIEhHRm5aL1V
                 Sl3CL1G/lmUVxC6wHokgiJ+0hKvBaZilrj8oAhRNt0YLMVvqWYvZ4h
                 9lT2ds/6Yv2HpPJqY7GOM9c9JbQCn/uAugoltU1oGYhLzgU/p/yfVT
-                GTmRNb8kyI7eI5ESHvPrRUq7k7XciA6fq/hlgPggfwwIU4DN2Hb8QK
-                OEJ5l4/w7YbJGxpXSKDqXofItdTNUiuLjy1Hn0gnLh8fVmsoiZTirp
-                iqkm/ABf1Cez4iN1qde49nVaSMhf2U7lvt8uGN6fQrMUpPM9rmVk3I
 
 
 
@@ -786,6 +786,9 @@ Huque                      Expires 3 July 2027                 [Page 14]
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
 
+                GTmRNb8kyI7eI5ESHvPrRUq7k7XciA6fq/hlgPggfwwIU4DN2Hb8QK
+                OEJ5l4/w7YbJGxpXSKDqXofItdTNUiuLjy1Hn0gnLh8fVmsoiZTirp
+                iqkm/ABf1Cez4iN1qde49nVaSMhf2U7lvt8uGN6fQrMUpPM9rmVk3I
                 CqhXwG4oGWWEvT+pKiYNM/1aV9u+uA1Dx11Xz4u0SEcRA6WMsm+Cow
                 Jk5dEwmg+J60UkVfW7MkyJWbrhDM7FnR5myRU7+NGLsnInH6pbeQAL
                 /bcsfTHaCyBd1pp/lQII2V5SLDiPNV/tuh9NRoAKMtY6cMqYItVbym
@@ -831,9 +834,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 TcmKyv3RWEe387x2ewtbrz9OWqVJsoD7a+C7oFENa/uDYSn8MXaG7t
                 eIgokqE= )
 
-7.2.  MLDSA44-ED448 (239)
-
-
 
 
 
@@ -841,6 +841,8 @@ Huque                      Expires 3 July 2027                 [Page 15]
 
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
+
+7.2.  MLDSA44-ED448 (239)
 
    Private-key-format: v1.3
    Algorithm: 239 (MLDSA44-ED448)
@@ -888,8 +890,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 0cf3c11bfea2013d5286ba0d71fd804179b3f8753afeb4ef7dd81f
                 4edd9e6e1b )
 
-   example.com. 3600 IN MX 10 mail.example.com.
-
 
 
 
@@ -897,6 +897,8 @@ Huque                      Expires 3 July 2027                 [Page 16]
 
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
+
+   example.com. 3600 IN MX 10 mail.example.com.
 
    example.com. 3600 IN RRSIG MX 239 2 3600 (
                 1440021600 1438207200 49573 example.com.
@@ -944,8 +946,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 E6u3LcaFvNGKb/HfruZHzGtmMBG4ETMxybwi6PoEWC/Vxbt4dc9nDV
                 BBCpXc+DIWVDS5Ss0k8ySE6k5FXAB2taBT+LVMqJcTFi2UasNtTJk/
                 Du1K1Gkl1ihNcKNT0+VaZzic73CFVdw4kILR8U04wFysNlwkpHKXoo
-                rkYBgkKpJz3FkBbeRp2jcava2gWYfn0b0CDH2pZvkvLG+outuD1DYR
-                oSvf5lQPArGsVt+8QqO0lvU6ZUuekNW809jynkrfKq/3/Y4GFgPF+O
 
 
 
@@ -954,6 +954,8 @@ Huque                      Expires 3 July 2027                 [Page 17]
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
 
+                rkYBgkKpJz3FkBbeRp2jcava2gWYfn0b0CDH2pZvkvLG+outuD1DYR
+                oSvf5lQPArGsVt+8QqO0lvU6ZUuekNW809jynkrfKq/3/Y4GFgPF+O
                 1oWaADuju5dWp6di9KsNWFmOyecQkgDPDFOYgZQ1e0IOJdmtnbrSso
                 YUHuG2PL3ARE8vgrUrxEfkZOGfr053YLp3T0MNmCzrzfgrApEgGbUt
                 i97uA5H1u0et+jTRFtSycyP9Fv8TUqaS0bmvEF0ZFY+XxzUZP6lTsN
@@ -997,8 +999,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
    The security considerations of [FIPS204],
    [I-D.westerbaan-dnssec-mldsa], [RFC6605] and [RFC8080] apply to the
    respective components.
-
-
 
 
 
