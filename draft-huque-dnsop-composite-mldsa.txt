@@ -658,10 +658,10 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
    The examples in this section use the zone name example.com and the
    RRset "example.com. 3600 IN MX 10 mail.example.com.", with the same
-   signature times as the example in [I-D.westerbaan-dnssec-mldsa].
-   Each component private key is derived from a fixed labeled input, so
-   the keys are reproducible.  They are examples only and must not be
-   used for any other purpose.
+   signature times as the example in [I-D.westerbaan-dnssec-mldsa].  The
+   component private keys come from fixed inputs, so the generator in
+   the repository mentioned below reproduces them.  They are examples
+   only and must not be used for any other purpose.
 
    The signatures are deterministic, so that the examples can be
    reproduced.  The ML-DSA-44 component uses ML-DSA with the random
@@ -675,10 +675,10 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
 
    P-384 component of algorithm 238 uses the deterministic procedure of
-   [RFC6979].  Ed448 signatures (algorithm 239) are deterministic by
-   definition ([RFC8032]).  This does not change the recommendation to
-   use hedged ML-DSA signing in Section 4.1, or the guidance in
-   Section 9.9.
+   [RFC6979] with SHA-384.  Ed448 signatures (algorithm 239) are
+   deterministic by definition ([RFC8032]).  This does not change the
+   recommendation to use hedged ML-DSA signing in Section 4.1, or the
+   guidance in Section 9.9.
 
    The examples use algorithm numbers 238 and 239, in place of TBD1 and
    TBD2.  These values are taken from the First Come First Served
@@ -695,8 +695,9 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
    Negative test vectors, and the generator and independent verifier for
    all of these vectors, are in the scripts directory of the draft's
-   repository, at https://github.com/shuque/draft-huque-dnsop-composite-
-   mldsa.
+   repository, at:
+
+      https://github.com/shuque/draft-huque-dnsop-composite-mldsa
 
 7.1.  MLDSA44-ECDSAP384SHA384 (238)
 
@@ -721,7 +722,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 RBlsjb325HIiAqRYcM/jvMO+fFBtCI2KHrMmsFuKP5HHGqUpCdeDP9
                 6c5Zk4ytKzPD0jQGGpgKRNlO7c9KJhydZ71KEctH8D6su+vLoxkRrR
                 MxVdCt54cOF0pZFFLRoDMFxAIidk/2BTACPDStc3bHsx2QsGD4AC6b
-                yxg0v5U5fwmWgoPBBEqvdQXTvb1Dc5Miw+YHzlXomJqQ4CFp20HXmc
 
 
 
@@ -730,6 +730,7 @@ Huque                      Expires 3 July 2027                 [Page 13]
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
 
+                yxg0v5U5fwmWgoPBBEqvdQXTvb1Dc5Miw+YHzlXomJqQ4CFp20HXmc
                 G+rBsNZmgIUhdx6tqgIkyNsEYexURHQLNQg+utcGIPkq78/3eYNaPD
                 mhzVSKySythof7N37CdMG35KdTnSLeB54axP2nePuYBXcpTg3eLOy2
                 73vh/oAN8e9TVwrM5PlIwNSWTlyqKncXzQwQRvJZLM+KdkOis0B/zM
@@ -777,7 +778,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 GTmRNb8kyI7eI5ESHvPrRUq7k7XciA6fq/hlgPggfwwIU4DN2Hb8QK
                 OEJ5l4/w7YbJGxpXSKDqXofItdTNUiuLjy1Hn0gnLh8fVmsoiZTirp
                 iqkm/ABf1Cez4iN1qde49nVaSMhf2U7lvt8uGN6fQrMUpPM9rmVk3I
-                CqhXwG4oGWWEvT+pKiYNM/1aV9u+uA1Dx11Xz4u0SEcRA6WMsm+Cow
 
 
 
@@ -786,6 +786,7 @@ Huque                      Expires 3 July 2027                 [Page 14]
 Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
 
 
+                CqhXwG4oGWWEvT+pKiYNM/1aV9u+uA1Dx11Xz4u0SEcRA6WMsm+Cow
                 Jk5dEwmg+J60UkVfW7MkyJWbrhDM7FnR5myRU7+NGLsnInH6pbeQAL
                 /bcsfTHaCyBd1pp/lQII2V5SLDiPNV/tuh9NRoAKMtY6cMqYItVbym
                 TkXB+f0T9k0Wjg62FIerCxAYchHddxmc/4Yt4YdzW33GLUKUYtiCeC
@@ -831,7 +832,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
                 eIgokqE= )
 
 7.2.  MLDSA44-ED448 (239)
-
 
 
 
@@ -981,9 +981,11 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
    Internet-Draft, and is based on a proposal described in [RFC7942].
 
    There are no known implementations of the protocol in DNS software
-   yet.  The scripts directory of the draft's repository
-   (https://github.com/shuque/draft-huque-dnsop-composite-mldsa) has a
-   generator, written in Python with OpenSSL and the cryptography
+   yet.  The scripts directory of the draft's repository, at:
+
+      https://github.com/shuque/draft-huque-dnsop-composite-mldsa
+
+   has a generator, written in Python with OpenSSL and the cryptography
    package, that produces the examples in Section 7 and a set of
    negative test vectors.  It also has an independent verifier, written
    in Go with its standard library, CIRCL and miekg/dns, that checks
@@ -995,8 +997,6 @@ Internet-Draft         Composite ML-DSA for DNSSEC         December 2026
    The security considerations of [FIPS204],
    [I-D.westerbaan-dnssec-mldsa], [RFC6605] and [RFC8080] apply to the
    respective components.
-
-
 
 
 

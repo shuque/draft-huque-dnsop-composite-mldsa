@@ -662,9 +662,9 @@
         The examples in this section use the zone name example.com and
         the RRset "example.com. 3600 IN MX 10 mail.example.com.", with the
         same signature times as the example in <xref
-        target="I-D.westerbaan-dnssec-mldsa"/>. Each component private
-        key is derived from a fixed labeled input, so the keys are
-        reproducible. They are examples only and must not be used for any
+        target="I-D.westerbaan-dnssec-mldsa"/>. The component private
+        keys come from fixed inputs, so the generator in the repository
+        mentioned below reproduces them. They are examples only and must not be used for any
         other purpose.
       </t>
       <t>
@@ -672,7 +672,8 @@
         reproduced. The ML-DSA-44 component uses ML-DSA with the random
         value rnd set to all zeroes (Section 3.4 of <xref
         target="FIPS204"/>). The ECDSA P-384 component of algorithm 238
-        uses the deterministic procedure of <xref target="RFC6979"/>.
+        uses the deterministic procedure of <xref target="RFC6979"/>
+        with SHA-384.
         Ed448 signatures (algorithm 239) are deterministic by definition
         (<xref target="RFC8032"/>). This does not
         change the recommendation to use hedged ML-DSA signing in <xref
@@ -699,8 +700,10 @@
       <t>
         Negative test vectors, and the generator and independent verifier
         for all of these vectors, are in the scripts directory of the
-        draft's repository, at
-        https://github.com/shuque/draft-huque-dnsop-composite-mldsa.
+        draft's repository, at:
+      </t>
+      <t indent="3">
+        <eref target="https://github.com/shuque/draft-huque-dnsop-composite-mldsa"/>
       </t>
 
       <section anchor="example-238">
@@ -955,8 +958,12 @@ example.com. 3600 IN RRSIG MX 239 2 3600 (
       </t>
       <t>
         There are no known implementations of the protocol in DNS
-        software yet. The scripts directory of the draft's repository
-        (https://github.com/shuque/draft-huque-dnsop-composite-mldsa)
+        software yet. The scripts directory of the draft's repository, at:
+      </t>
+      <t indent="3">
+        <eref target="https://github.com/shuque/draft-huque-dnsop-composite-mldsa"/>
+      </t>
+      <t>
         has a generator, written in Python with OpenSSL and the
         cryptography package, that produces the examples in <xref
         target="examples"/> and a set of negative test vectors. It also

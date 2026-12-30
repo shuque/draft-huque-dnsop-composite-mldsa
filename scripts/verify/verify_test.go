@@ -3,13 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/cloudflare/circl/sign/ed448"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/ed448"
 	"github.com/miekg/dns"
 )
 
@@ -34,13 +36,241 @@ func TestVectorsFile(t *testing.T) {
 	if len(results) != 18 {
 		t.Fatalf("got %d results, want 18", len(results))
 	}
+	byName := map[string]Result{}
 	for _, r := range results {
+		byName[r.Name] = r
 		if !r.OK {
 			t.Errorf("FAIL %s: %s", r.Name, r.Msg)
 		}
 	}
-	if Exit(results, doc) != 0 {
-		t.Error("Exit != 0 for the real vectors file")
+	// Every negative must be rejected and show its single claimed defect.
+	for _, n := range requiredNames() {
+		r, ok := byName[n]
+		if !ok {
+			t.Errorf("no result for %s", n)
+			continue
+		}
+		if strings.HasSuffix(n, "-example") {
+			continue
+		}
+		if !strings.Contains(r.Msg, "rejected:") || !strings.Contains(r.Msg, "defect confirmed:") {
+			t.Errorf("%s: result does not show a confirmed defect: %q", n, r.Msg)
+		}
+	}
+	if code, reason := ExitStatus(results, doc); code != 0 {
+		t.Errorf("Exit != 0 for the real vectors file: %s", reason)
+	}
+}
+
+// cloneDoc copies a document deeply enough to modify its vectors.
+func cloneDoc(doc Document) Document {
+	out := doc
+	out.Algorithms = append([]AlgInfo(nil), doc.Algorithms...)
+	out.Vectors = make([]Vector, len(doc.Vectors))
+	for i, v := range doc.Vectors {
+		v.RRset = append([]string(nil), v.RRset...)
+		out.Vectors[i] = v
+	}
+	return out
+}
+
+func vecIndex(t *testing.T, doc Document, name string) int {
+	t.Helper()
+	for i, v := range doc.Vectors {
+		if v.Name == name {
+			return i
+		}
+	}
+	t.Fatalf("vector %s not found", name)
+	return -1
+}
+
+// sigOf returns the decoded RRSIG signature of a vector.
+func sigOf(t *testing.T, v Vector) []byte {
+	t.Helper()
+	p, err := parseVector(v)
+	if err != nil {
+		t.Fatalf("%s: %v", v.Name, err)
+	}
+	return p.sig
+}
+
+// withSig returns the vector with its RRSIG signature replaced.
+func withSig(t *testing.T, v Vector, sig []byte) Vector {
+	t.Helper()
+	f := strings.Fields(v.RRSIG)
+	if len(f) < 13 {
+		t.Fatalf("%s: RRSIG has %d fields", v.Name, len(f))
+	}
+	v.RRSIG = strings.Join(f[:12], " ") + " " + base64.StdEncoding.EncodeToString(sig)
+	return v
+}
+
+func resultFor(results []Result, name string) (Result, bool) {
+	for _, r := range results {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return Result{}, false
+}
+
+// TestDoctoredNegativesFail changes each negative so that it is still
+// rejected but no longer has exactly the claimed defect. Each must FAIL.
+func TestDoctoredNegativesFail(t *testing.T) {
+	doc0 := loadDoc(t)
+	garbage := func(n int) []byte { return bytes.Repeat([]byte{0xa5}, n) }
+	type doctor struct {
+		name string
+		do   func(t *testing.T, v *Vector, ex Vector)
+	}
+	doctors := []doctor{
+		{"238-empty-ctx", func(t *testing.T, v *Vector, ex Vector) {
+			// ML-DSA half is garbage: rejected, but not made with the empty context.
+			s := sigOf(t, *v)
+			copy(s, garbage(mldsaSigLen))
+			*v = withSig(t, *v, s)
+		}},
+		{"239-other-ctx", func(t *testing.T, v *Vector, ex Vector) {
+			// Made with the empty context instead of the other composite's.
+			e := sigOf(t, ex)
+			s := sigOf(t, *v)
+			copy(s[:mldsaSigLen], e[:mldsaSigLen]) // the example's own-context ML-DSA half
+			*v = withSig(t, *v, s)
+		}},
+		{"238-swapped", func(t *testing.T, v *Vector, ex Vector) {
+			s := sigOf(t, ex) // not swapped: the example's own halves, with a bit flipped
+			s[0] ^= 1
+			*v = withSig(t, *v, s)
+		}},
+		{"239-bad-classical", func(t *testing.T, v *Vector, ex Vector) {
+			s := sigOf(t, *v)
+			s[len(s)-2] ^= 1 // a second flipped bit
+			*v = withSig(t, *v, s)
+		}},
+		{"238-bad-mldsa", func(t *testing.T, v *Vector, ex Vector) {
+			s := sigOf(t, *v)
+			s[len(s)-1] ^= 1 // flipped in the classical half as well
+			*v = withSig(t, *v, s)
+		}},
+		{"238-sig-short", func(t *testing.T, v *Vector, ex Vector) {
+			s := sigOf(t, *v)
+			*v = withSig(t, *v, s[:len(s)-1]) // two octets short
+		}},
+		{"239-sig-long", func(t *testing.T, v *Vector, ex Vector) {
+			s := sigOf(t, *v)
+			s[len(s)-1] = 0x01 // appended octet is not 0x00
+			*v = withSig(t, *v, s)
+		}},
+		{"239-key-short", func(t *testing.T, v *Vector, ex Vector) {
+			*v = withSig(t, *v, sigOf(t, ex)) // example's signature, over a different M
+		}},
+		{"238-bad-classical", func(t *testing.T, v *Vector, ex Vector) {
+			v.MLDSASeedHex = strings.Repeat("00", mldsaSeedLen) // wrong component key
+		}},
+		{"239-bad-mldsa", func(t *testing.T, v *Vector, ex Vector) {
+			v.RRset = []string{"example.com. 3600 IN MX 20 mail.example.com."} // M changed
+		}},
+	}
+	for _, d := range doctors {
+		t.Run(d.name, func(t *testing.T) {
+			doc := cloneDoc(doc0)
+			i := vecIndex(t, doc, d.name)
+			ex := doc.Vectors[vecIndex(t, doc, d.name[:3]+"-example")]
+			d.do(t, &doc.Vectors[i], ex)
+			results := Check(doc)
+			r, ok := resultFor(results, d.name)
+			if !ok {
+				t.Fatal("no result")
+			}
+			if r.OK {
+				t.Fatalf("doctored vector passed: %s", r.Msg)
+			}
+			if code, reason := ExitStatus(results, doc); code != 1 || reason == "" {
+				t.Errorf("exit status %d, reason %q", code, reason)
+			}
+		})
+	}
+}
+
+// TestRejectedButWrongDefect is the case from the review: an empty-ctx
+// vector whose ML-DSA half is garbage is still rejected by Verify, yet the
+// defect check must fail it, with a message saying so.
+func TestRejectedButWrongDefect(t *testing.T) {
+	doc := cloneDoc(loadDoc(t))
+	i := vecIndex(t, doc, "238-empty-ctx")
+	s := sigOf(t, doc.Vectors[i])
+	copy(s, bytes.Repeat([]byte{0x5a}, mldsaSigLen))
+	doc.Vectors[i] = withSig(t, doc.Vectors[i], s)
+	p, err := parseVector(doc.Vectors[i])
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := SignedData(p.rrsig, p.rrset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Verify(p.alg, p.pub, m, p.sig) == nil {
+		t.Fatal("garbage signature was accepted")
+	}
+	r, _ := resultFor(Check(doc), "238-empty-ctx")
+	if r.OK || !strings.Contains(r.Msg, "claimed defect") {
+		t.Errorf("want a defect FAIL, got %+v", r)
+	}
+}
+
+func TestMissingNegativeFails(t *testing.T) {
+	doc := cloneDoc(loadDoc(t))
+	i := vecIndex(t, doc, "239-bad-mldsa")
+	doc.Vectors = append(doc.Vectors[:i], doc.Vectors[i+1:]...)
+	results := Check(doc)
+	code, reason := ExitStatus(results, doc)
+	if code != 1 || !strings.Contains(reason, "239-bad-mldsa") {
+		t.Errorf("code %d, reason %q; want exit 1 naming 239-bad-mldsa", code, reason)
+	}
+	// Even with stale results, Exit alone must catch it.
+	if code, reason := ExitStatus(nil, doc); code != 1 || !strings.Contains(reason, "239-bad-mldsa") {
+		t.Errorf("stale results: code %d, reason %q", code, reason)
+	}
+}
+
+func TestFormatAndAlgorithmEntriesRequired(t *testing.T) {
+	doc := cloneDoc(loadDoc(t))
+	doc.Format = 2
+	if code, reason := ExitStatus(Check(doc), doc); code != 1 || !strings.Contains(reason, "format") {
+		t.Errorf("format 2: code %d, reason %q", code, reason)
+	}
+	doc = cloneDoc(loadDoc(t))
+	doc.Algorithms = doc.Algorithms[:1]
+	results := Check(doc)
+	if code, reason := ExitStatus(results, doc); code != 1 || reason == "" {
+		t.Errorf("missing algorithms entry: code %d, reason %q", code, reason)
+	}
+	if code, _ := ExitStatus(nil, doc); code != 1 {
+		t.Error("missing algorithms entry must fail Exit even with stale results")
+	}
+}
+
+func TestPrivateKeyFileChecked(t *testing.T) {
+	doc0 := loadDoc(t)
+	mods := map[string]func(v *Vector){
+		"version":   func(v *Vector) { v.PrivateKeyFile = strings.Replace(v.PrivateKeyFile, "v1.3", "v1.2", 1) },
+		"algorithm": func(v *Vector) { v.PrivateKeyFile = strings.Replace(v.PrivateKeyFile, "238 (", "239 (", 1) },
+		"mnemonic":  func(v *Vector) { v.PrivateKeyFile = strings.Replace(v.PrivateKeyFile, "ECDSAP384", "ECDSAP256", 1) },
+		"key": func(v *Vector) {
+			raw, _ := base64.StdEncoding.DecodeString(v.PrivateKeyFile[strings.Index(v.PrivateKeyFile, "PrivateKey: ")+12:])
+			raw[0] ^= 1
+			v.PrivateKeyFile = "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: " +
+				base64.StdEncoding.EncodeToString(raw) + "\n"
+		},
+	}
+	for name, mod := range mods {
+		doc := cloneDoc(doc0)
+		i := vecIndex(t, doc, "238-example")
+		mod(&doc.Vectors[i])
+		if r, _ := resultFor(Check(doc), "238-example"); r.OK {
+			t.Errorf("%s: bad private_key_file accepted", name)
+		}
 	}
 }
 
@@ -97,7 +327,13 @@ func TestSortAndOriginalTTL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m2, _ := SignedData(sig, []dns.RR{b, a})
+	m2, err := SignedData(sig, []dns.RR{b, a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m1) < 18+13+13+10+2 {
+		t.Fatalf("M too short: %d octets", len(m1))
+	}
 	if !bytes.Equal(m1, m2) {
 		t.Error("M depends on RRset order")
 	}
@@ -117,11 +353,14 @@ func TestRSPadding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs, err := asn1ToRS(der, 48)
+	rs, err := asn1ToRS(der, p384CoordLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs) != 96 || rs[47] != 1 || rs[95] != 1 {
+	if len(rs) != p384SigLen {
+		t.Fatalf("bad r||s length %d", len(rs))
+	}
+	if rs[47] != 1 || rs[95] != 1 {
 		t.Errorf("bad r||s: len %d", len(rs))
 	}
 	for i, b := range rs {
@@ -131,34 +370,67 @@ func TestRSPadding(t *testing.T) {
 	}
 }
 
+// ed448L is the order of the Ed448 base point (RFC 8032 section 5.2).
+var ed448L, _ = new(big.Int).SetString(
+	"3fffffffffffffffffffffffffffffffffffffffffffffffffffffff"+
+		"7cca23e9c44edb49aed63690216cc2728dc58f552378c292ab5844f3", 16)
+
 func TestEd448RejectsHighS(t *testing.T) {
 	doc := loadDoc(t)
-	for _, v := range doc.Vectors {
-		if v.Name != "239-example" {
-			continue
-		}
-		p, err := parseVector(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, _ := SignedData(p.rrsig, p.rrset)
-		pub, sig := p.pub, append([]byte(nil), p.sig...)
-		if err := Verify(Alg239, pub, m, sig); err != nil {
-			t.Fatalf("baseline: %v", err)
-		}
-		pkT := pub[1312:]
-		sigT := sig[2420:]
-		if !ed448.Verify(pkT, m, sigT, "") {
-			t.Fatal("ed448 baseline failed")
-		}
-		bad := append([]byte(nil), sigT...)
-		bad[113] ^= 0xff // top octet of S: S >= L
-		if ed448.Verify(pkT, m, bad, "") {
-			t.Error("CIRCL accepted S >= L")
-		}
-		return
+	i := vecIndex(t, doc, "239-example")
+	p, err := parseVector(doc.Vectors[i])
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("239-example not found")
+	m, err := SignedData(p.rrsig, p.rrset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(Alg239, p.pub, m, p.sig); err != nil {
+		t.Fatalf("baseline: %v", err)
+	}
+	if len(p.pub) != Alg239.PubLen || len(p.sig) != Alg239.SigLen {
+		t.Fatalf("lengths pub %d sig %d", len(p.pub), len(p.sig))
+	}
+	pkT := p.pub[mldsaPubLen:]
+	sigT := p.sig[mldsaSigLen:]
+	if len(sigT) != ed448SigLen || len(pkT) != ed448PubLen {
+		t.Fatalf("classical lengths sig %d pub %d", len(sigT), len(pkT))
+	}
+	if !ed448.Verify(pkT, m, sigT, "") {
+		t.Fatal("ed448 baseline failed")
+	}
+	// sigT = R (57 octets) || S (57 octets, little-endian). S' = S + L is
+	// the same scalar mod L but S' >= L, so RFC 8032 requires rejection.
+	const half = ed448SigLen / 2
+	le := func(b []byte) *big.Int { // little-endian to big.Int
+		r := make([]byte, len(b))
+		for i := range b {
+			r[len(b)-1-i] = b[i]
+		}
+		return new(big.Int).SetBytes(r)
+	}
+	s := le(sigT[half:])
+	if s.Cmp(ed448L) >= 0 {
+		t.Fatal("baseline S is not reduced")
+	}
+	sPrime := new(big.Int).Add(s, ed448L)
+	be := make([]byte, half)
+	sPrime.FillBytes(be) // 57 octets; S+L < 2^447 so it fits
+	bad := append([]byte(nil), sigT[:half]...)
+	for i := half - 1; i >= 0; i-- {
+		bad = append(bad, be[i])
+	}
+	if len(bad) != ed448SigLen {
+		t.Fatalf("S' signature length %d", len(bad))
+	}
+	if ed448.Verify(pkT, m, bad, "") {
+		t.Error("CIRCL accepted S' = S + L (S >= L)")
+	}
+	full := append(append([]byte(nil), p.sig[:mldsaSigLen]...), bad...)
+	if Verify(Alg239, p.pub, m, full) == nil {
+		t.Error("Verify accepted S' = S + L")
+	}
 }
 
 func TestEmptyDocumentFails(t *testing.T) {
@@ -176,8 +448,9 @@ func TestMissingPositiveFails(t *testing.T) {
 		}
 	}
 	doc.Vectors = kept
-	if Exit(Check(doc), doc) != 1 {
-		t.Error("document without 239-example should exit 1")
+	code, reason := ExitStatus(Check(doc), doc)
+	if code != 1 || !strings.Contains(reason, "239-example") {
+		t.Errorf("code %d, reason %q; want exit 1 naming 239-example", code, reason)
 	}
 }
 

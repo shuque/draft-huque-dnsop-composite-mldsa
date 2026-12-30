@@ -140,3 +140,10 @@ def test_verify_rejects_bad_lengths(openssl):
     assert cv.composite_verify(p, key.public_key, b"m", sig)
     assert not cv.composite_verify(p, key.public_key, b"m", sig[:-1])
     assert not cv.composite_verify(p, key.public_key + b"\x00", b"m", sig)
+
+
+def test_private_key_file_missing_field():
+    p = cv.ALGORITHMS[238]
+    text = ("Private-key-format: v1.3\nAlgorithm: 238 (X)\n")
+    with pytest.raises(ValueError, match="PrivateKey"):
+        cv.CompositeKey.from_private_key_file(p, text)

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"math/bits"
 	"sort"
 	"strings"
 
@@ -31,19 +32,38 @@ type Alg struct {
 	Classical string // "p384" or "ed448"
 	PubLen    int
 	SigLen    int
-	pkTLen    int
-	sigTLen   int
 }
 
+// Component sizes in octets (draft Sections 3 and 4).
 const (
-	mldsaPubLen = 1312
-	mldsaSigLen = 2420
+	mldsaPubLen  = 1312 // ML-DSA-44 public key
+	mldsaSigLen  = 2420 // ML-DSA-44 signature
+	mldsaSeedLen = 32   // ML-DSA-44 seed (xi)
+
+	p384CoordLen  = 48               // P-384 field element / scalar
+	p384PubLen    = 2 * p384CoordLen // x || y, no 0x04 prefix
+	p384SigLen    = 2 * p384CoordLen // r || s
+	p384PrivLen   = p384CoordLen
+	ed448PrivLen  = ed448.SeedSize // 57
+	ed448PubLen   = ed448.PublicKeySize
+	ed448SigLen   = ed448.SignatureSize // 114
+	formatVersion = 1
 )
 
 var (
-	Alg238 = Alg{238, "MLDSA44-ECDSAP384SHA384", "DNSSEC-MLDSA44-ECDSAP384SHA384", "p384", 1408, 2516, 96, 96}
-	Alg239 = Alg{239, "MLDSA44-ED448", "DNSSEC-MLDSA44-ED448", "ed448", 1369, 2534, 57, 114}
+	Alg238 = Alg{238, "MLDSA44-ECDSAP384SHA384", "DNSSEC-MLDSA44-ECDSAP384SHA384", "p384",
+		mldsaPubLen + p384PubLen, mldsaSigLen + p384SigLen}
+	Alg239 = Alg{239, "MLDSA44-ED448", "DNSSEC-MLDSA44-ED448", "ed448",
+		mldsaPubLen + ed448PubLen, mldsaSigLen + ed448SigLen}
 )
+
+// privLen returns the classical private key length for the algorithm.
+func (a Alg) privLen() int {
+	if a.Classical == "p384" {
+		return p384PrivLen
+	}
+	return ed448PrivLen
+}
 
 // LookupAlg returns the parameters for a composite algorithm number.
 func LookupAlg(n int) (Alg, bool) {
@@ -78,6 +98,7 @@ type Vector struct {
 	DS                  string   `json:"ds"`
 	RRset               []string `json:"rrset"`
 	RRSIG               string   `json:"rrsig"`
+	PrivateKeyFile      string   `json:"private_key_file"`
 	SignedDataHex       string   `json:"signed_data_hex"`
 	Deterministic       bool     `json:"deterministic"`
 }
@@ -245,39 +266,50 @@ func ed448Pub(pk []byte) (ed448.PublicKey, error) {
 }
 
 func p384Pub(pk []byte) (*ecdsa.PublicKey, error) {
-	if len(pk) != 96 {
+	if len(pk) != p384PubLen {
 		return nil, errors.New("bad P-384 public key length")
 	}
 	return ecdsa.ParseUncompressedPublicKey(elliptic.P384(), append([]byte{4}, pk...))
 }
 
-// Verify checks a composite signature (draft Section 4.2).
-func Verify(alg Alg, pub, msg, sig []byte) error {
+// splitComposite checks the lengths (draft Section 4.2 step 1) and splits
+// a composite key and signature into their halves.
+func splitComposite(alg Alg, pub, sig []byte) (pkPQ, pkT, sigPQ, sigT []byte, err error) {
 	if len(sig) != alg.SigLen {
-		return fmt.Errorf("signature length %d, want %d", len(sig), alg.SigLen)
+		return nil, nil, nil, nil, fmt.Errorf("signature length %d, want %d", len(sig), alg.SigLen)
 	}
 	if len(pub) != alg.PubLen {
-		return fmt.Errorf("public key length %d, want %d", len(pub), alg.PubLen)
+		return nil, nil, nil, nil, fmt.Errorf("public key length %d, want %d", len(pub), alg.PubLen)
 	}
-	sigPQ, sigT := sig[:mldsaSigLen], sig[mldsaSigLen:]
-	pkPQ, pkT := pub[:mldsaPubLen], pub[mldsaPubLen:]
+	return pub[:mldsaPubLen], pub[mldsaPubLen:], sig[:mldsaSigLen], sig[mldsaSigLen:], nil
+}
 
+// verifyPQ verifies the ML-DSA-44 half under the given context string.
+func verifyPQ(pkPQ, msg, sigPQ []byte, ctx string) error {
 	pk, err := mldsa.NewPublicKey(mldsa.MLDSA44(), pkPQ)
 	if err != nil {
 		return fmt.Errorf("ML-DSA public key: %w", err)
 	}
-	if err := mldsa.Verify(pk, msg, sigPQ, &mldsa.Options{Context: alg.Ctx}); err != nil {
+	if err := mldsa.Verify(pk, msg, sigPQ, &mldsa.Options{Context: ctx}); err != nil {
 		return errors.New("ML-DSA verify failed")
 	}
+	return nil
+}
+
+// verifyClassical verifies the traditional half over the message.
+func verifyClassical(alg Alg, pkT, msg, sigT []byte) error {
 	switch alg.Classical {
 	case "p384":
 		key, err := p384Pub(pkT)
 		if err != nil {
 			return err
 		}
+		if len(sigT) != p384SigLen {
+			return errors.New("bad P-384 signature length")
+		}
 		digest := sha512.Sum384(msg)
-		r := new(big.Int).SetBytes(sigT[:48])
-		s := new(big.Int).SetBytes(sigT[48:])
+		r := new(big.Int).SetBytes(sigT[:p384CoordLen])
+		s := new(big.Int).SetBytes(sigT[p384CoordLen:])
 		if !ecdsa.Verify(key, digest[:], r, s) {
 			return errors.New("ECDSA P-384 verify failed")
 		}
@@ -286,6 +318,9 @@ func Verify(alg Alg, pub, msg, sig []byte) error {
 		if err != nil {
 			return err
 		}
+		if len(sigT) != ed448SigLen {
+			return errors.New("bad Ed448 signature length")
+		}
 		if !ed448.Verify(key, msg, sigT, "") {
 			return errors.New("Ed448 verify failed")
 		}
@@ -293,6 +328,18 @@ func Verify(alg Alg, pub, msg, sig []byte) error {
 		return errors.New("unknown classical algorithm")
 	}
 	return nil
+}
+
+// Verify checks a composite signature (draft Section 4.2).
+func Verify(alg Alg, pub, msg, sig []byte) error {
+	pkPQ, pkT, sigPQ, sigT, err := splitComposite(alg, pub, sig)
+	if err != nil {
+		return err
+	}
+	if err := verifyPQ(pkPQ, msg, sigPQ, alg.Ctx); err != nil {
+		return err
+	}
+	return verifyClassical(alg, pkT, msg, sigT)
 }
 
 // asn1ToRS converts an ASN.1 ECDSA signature to r || s with each value
@@ -337,11 +384,11 @@ func Regenerate(alg Alg, mldsaSeed, classical, msg []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if sigT, err = asn1ToRS(der, 48); err != nil {
+		if sigT, err = asn1ToRS(der, p384CoordLen); err != nil {
 			return nil, err
 		}
 	case "ed448":
-		if len(classical) != ed448.SeedSize {
+		if len(classical) != ed448PrivLen {
 			return nil, errors.New("bad Ed448 seed length")
 		}
 		sigT = ed448.Sign(ed448.NewKeyFromSeed(classical), msg, "")
@@ -351,26 +398,69 @@ func Regenerate(alg Alg, mldsaSeed, classical, msg []byte) ([]byte, error) {
 	return append(sigPQ, sigT...), nil
 }
 
-// checkAlgorithms compares the file's "algorithms" entries with the
-// hardcoded parameters and returns a FAIL result for each disagreement.
+// checkAlgorithms checks the file format version and compares the file's
+// "algorithms" entries with the hardcoded parameters. It returns a FAIL
+// result for each problem, including a missing entry for 238 or 239.
 func checkAlgorithms(doc Document) []Result {
 	var out []Result
+	if doc.Format != formatVersion {
+		out = append(out, Result{"format", false, fmt.Sprintf("format %d, want %d", doc.Format, formatVersion)})
+	}
+	seen := map[int]bool{}
 	for _, a := range doc.Algorithms {
 		want, ok := LookupAlg(a.Number)
 		if !ok {
 			out = append(out, Result{"algorithms", false, fmt.Sprintf("unknown algorithm %d", a.Number)})
 			continue
 		}
+		seen[a.Number] = true
 		if a.Mnemonic != want.Mnemonic || a.Ctx != want.Ctx || a.Classical != want.Classical ||
 			a.PubLen != want.PubLen || a.SigLen != want.SigLen {
 			out = append(out, Result{"algorithms", false,
 				fmt.Sprintf("entry for %d disagrees with the draft: %+v", a.Number, a)})
 		}
 	}
+	for _, a := range []Alg{Alg238, Alg239} {
+		if !seen[a.Number] {
+			out = append(out, Result{"algorithms", false, fmt.Sprintf("no entry for algorithm %d", a.Number)})
+		}
+	}
 	return out
 }
 
-func checkVector(v Vector) Result {
+// checkPrivateKeyFile checks the private_key_file field against the draft's
+// Private Key Format section: a BIND-style file whose PrivateKey field is
+// the ML-DSA-44 seed followed by the classical private key.
+func checkPrivateKeyFile(v Vector, alg Alg, seed, priv []byte) error {
+	var format, algLine, key string
+	for _, line := range strings.Split(v.PrivateKeyFile, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "Private-key-format:"):
+			format = strings.TrimSpace(strings.TrimPrefix(line, "Private-key-format:"))
+		case strings.HasPrefix(line, "Algorithm:"):
+			algLine = strings.TrimSpace(strings.TrimPrefix(line, "Algorithm:"))
+		case strings.HasPrefix(line, "PrivateKey:"):
+			key = strings.TrimSpace(strings.TrimPrefix(line, "PrivateKey:"))
+		}
+	}
+	if format != "v1.3" {
+		return fmt.Errorf("private key file: Private-key-format %q, want v1.3", format)
+	}
+	if want := fmt.Sprintf("%d (%s)", alg.Number, alg.Mnemonic); algLine != want {
+		return fmt.Errorf("private key file: Algorithm %q, want %q", algLine, want)
+	}
+	raw, err := base64.StdEncoding.DecodeString(key)
+	if err != nil {
+		return fmt.Errorf("private key file: PrivateKey: %v", err)
+	}
+	if !bytes.Equal(raw, append(append([]byte(nil), seed...), priv...)) {
+		return errors.New("private key file: PrivateKey is not mldsa seed || classical private key of this vector")
+	}
+	return nil
+}
+
+func checkVector(v Vector, ex *Vector) Result {
 	fail := func(f string, a ...any) Result { return Result{v.Name, false, fmt.Sprintf(f, a...)} }
 	if v.Expect != "valid" && v.Expect != "invalid" {
 		return fail("bad expect %q", v.Expect)
@@ -391,6 +481,14 @@ func checkVector(v Vector) Result {
 		!strings.EqualFold(got.Digest, hex.EncodeToString(want)) {
 		return fail("DS does not match DNSKEY")
 	}
+	seed, err1 := hex.DecodeString(v.MLDSASeedHex)
+	priv, err2 := hex.DecodeString(v.ClassicalPrivateHex)
+	if err1 != nil || err2 != nil || len(seed) != mldsaSeedLen || len(priv) != p.alg.privLen() {
+		return fail("bad private key hex")
+	}
+	if err := checkPrivateKeyFile(v, p.alg, seed, priv); err != nil {
+		return fail("%v", err)
+	}
 	m, err := SignedData(p.rrsig, p.rrset)
 	if err != nil {
 		return fail("signed data: %v", err)
@@ -407,15 +505,17 @@ func checkVector(v Vector) Result {
 		if verr == nil {
 			return fail("invalid vector accepted (%s)", v.Reason)
 		}
-		return Result{v.Name, true, "rejected: " + verr.Error()}
+		if ex == nil {
+			return fail("rejected (%v), but the defect cannot be checked: no example vector", verr)
+		}
+		defect, derr := checkSingleDefect(v, p, m, *ex)
+		if derr != nil {
+			return fail("rejected (%v), but the claimed defect is not what the vector contains: %v", verr, derr)
+		}
+		return Result{v.Name, true, "rejected: " + verr.Error() + "; defect confirmed: " + defect}
 	}
 	if !v.Deterministic {
 		return fail("valid vector is not marked deterministic; regeneration cannot be checked")
-	}
-	seed, err1 := hex.DecodeString(v.MLDSASeedHex)
-	priv, err2 := hex.DecodeString(v.ClassicalPrivateHex)
-	if err1 != nil || err2 != nil {
-		return fail("bad private key hex")
 	}
 	sig, err := Regenerate(p.alg, seed, priv, m)
 	if err != nil {
@@ -427,23 +527,92 @@ func checkVector(v Vector) Result {
 	return Result{v.Name, true, "verified; regenerated signature identical"}
 }
 
-// Check verifies every vector in the document.
+// negativeSuffixes are the negative vector names, "<N>-<suffix>".
+var negativeSuffixes = []string{
+	"empty-ctx", "other-ctx", "swapped", "bad-classical", "bad-mldsa",
+	"sig-short", "sig-long", "key-short",
+}
+
+// requiredNames lists the 18 vector names that must be present.
+func requiredNames() []string {
+	var names []string
+	for _, a := range []Alg{Alg238, Alg239} {
+		names = append(names, fmt.Sprintf("%d-example", a.Number))
+		for _, s := range negativeSuffixes {
+			names = append(names, fmt.Sprintf("%d-%s", a.Number, s))
+		}
+	}
+	return names
+}
+
+// missingNames returns the required vector names absent from the document.
+func missingNames(doc Document) []string {
+	have := map[string]bool{}
+	for _, v := range doc.Vectors {
+		have[v.Name] = true
+	}
+	var out []string
+	for _, n := range requiredNames() {
+		if !have[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Check verifies every vector in the document. Each negative vector must be
+// rejected and must contain exactly the defect its name claims, measured
+// against the example vector of the same algorithm.
 func Check(doc Document) []Result {
 	results := checkAlgorithms(doc)
+	examples := map[int]*Vector{}
+	for i, v := range doc.Vectors {
+		if v.Name == fmt.Sprintf("%d-example", v.Algorithm) && examples[v.Algorithm] == nil {
+			examples[v.Algorithm] = &doc.Vectors[i]
+		}
+	}
 	for _, v := range doc.Vectors {
-		results = append(results, checkVector(v))
+		r := checkVector(v, examples[v.Algorithm])
+		if r.OK && v.Name != fmt.Sprintf("%d-example", v.Algorithm) {
+			// Negative vectors are named by defect; the data must say so too.
+			if v.Expect != "invalid" {
+				r = Result{v.Name, false, "negative vector is not marked invalid"}
+			}
+		}
+		results = append(results, r)
+	}
+	for _, n := range missingNames(doc) {
+		results = append(results, Result{n, false, "required vector is missing"})
 	}
 	return results
 }
 
-// Exit returns the process exit status for a set of results.
-func Exit(results []Result, doc Document) int {
+// ExitStatus returns the process exit status for a set of results and, when
+// it is nonzero, the reason.
+func ExitStatus(results []Result, doc Document) (int, string) {
 	if len(doc.Vectors) == 0 {
-		return 1
+		return 1, "no vectors"
+	}
+	if doc.Format != formatVersion {
+		return 1, fmt.Sprintf("format %d, want %d", doc.Format, formatVersion)
+	}
+	for _, a := range []Alg{Alg238, Alg239} {
+		found := false
+		for _, e := range doc.Algorithms {
+			if e.Number == a.Number {
+				found = true
+			}
+		}
+		if !found {
+			return 1, fmt.Sprintf("no algorithms entry for %d", a.Number)
+		}
+	}
+	if missing := missingNames(doc); len(missing) > 0 {
+		return 1, "missing required vectors: " + strings.Join(missing, ", ")
 	}
 	for _, r := range results {
 		if !r.OK {
-			return 1
+			return 1, fmt.Sprintf("%s: %s", r.Name, r.Msg)
 		}
 	}
 	for _, a := range []Alg{Alg238, Alg239} {
@@ -454,8 +623,29 @@ func Exit(results []Result, doc Document) int {
 			}
 		}
 		if !found {
-			return 1
+			return 1, fmt.Sprintf("positive vector %d-example is missing, not valid, or not deterministic", a.Number)
 		}
 	}
-	return 0
+	return 0, ""
+}
+
+// Exit returns the process exit status for a set of results.
+func Exit(results []Result, doc Document) int {
+	code, _ := ExitStatus(results, doc)
+	return code
+}
+
+// bitDiff returns the number of differing bits between equal-length slices
+// and the index of the first differing octet (-1 if none).
+func bitDiff(a, b []byte) (n, first int) {
+	first = -1
+	for i := range a {
+		if d := a[i] ^ b[i]; d != 0 {
+			if first < 0 {
+				first = i
+			}
+			n += bits.OnesCount8(d)
+		}
+	}
+	return n, first
 }

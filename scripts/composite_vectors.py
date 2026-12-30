@@ -157,6 +157,8 @@ class CompositeKey:
                 "%d " % params.number):
             raise ValueError("private key is not for algorithm %d"
                              % params.number)
+        if "PrivateKey" not in fields:
+            raise ValueError("private key file has no PrivateKey field")
         raw = base64.b64decode(fields["PrivateKey"])
         return cls(params, raw[:MLDSA_SEED_LEN], raw[MLDSA_SEED_LEN:])
 
@@ -389,30 +391,36 @@ def _negatives(key: CompositeKey, openssl: str) -> list:
     def good(msg):
         return b"".join(parts(msg))
 
+    # Index into the classical signature of the octet to corrupt: the
+    # low-order octet of S.  For Ed448 (R || S, S little-endian) that is
+    # octet 57; for P-384 (r || s, big-endian) it is the last octet.
+    bad_idx = 57 if p.classical == "ed448" else -1
     short_key = dns.rdtypes.ANY.DNSKEY.DNSKEY(
         dns.rdataclass.IN, dns.rdatatype.DNSKEY, DNSKEY_FLAGS, 3,
         p.number, key.public_key[:-1])
     return [
-        ("empty-ctx", "§4.2 step 4: ML-DSA half made with the empty "
+        ("empty-ctx", "Section 4.2 step 4: ML-DSA half made with the empty "
          "context string (as for algorithm 18)",
          lambda m: parts(m, b"")[0] + parts(m)[1], None),
-        ("other-ctx", "§4.2 step 4: ML-DSA half made with the context "
+        ("other-ctx", "Section 4.2 step 4: ML-DSA half made with the context "
          "string of algorithm %d" % other.number,
          lambda m: parts(m, other.ctx)[0] + parts(m)[1], None),
-        ("swapped", "§4.2 step 4: halves swapped (sigT || sigPQ)",
+        ("swapped", "Section 4.2 step 4: halves in the wrong order "
+         "(sigT || sigPQ instead of sigPQ || sigT)",
          lambda m: (lambda pq, t: t + pq)(*parts(m)), None),
-        ("bad-classical", "§4.2 step 5: classical half corrupted, "
-         "ML-DSA half valid",
-         lambda m: (lambda pq, t: pq + flip(t, -1))(*parts(m)), None),
-        ("bad-mldsa", "§4.2 step 4: ML-DSA half corrupted, classical "
+        ("bad-classical", "Section 4.2 step 5: classical half corrupted in "
+         "its low-order octet (still well-formed), ML-DSA half valid",
+         lambda m: (lambda pq, t: pq + flip(t, bad_idx))(*parts(m)),
+         None),
+        ("bad-mldsa", "Section 4.2 step 4: ML-DSA half corrupted, classical "
          "half valid",
          lambda m: (lambda pq, t: flip(pq, 0) + t)(*parts(m)), None),
-        ("sig-short", "§4.2 step 1: signature length, one octet short",
+        ("sig-short", "Section 4.2 step 1: signature length, one octet short",
          lambda m: good(m)[:-1], None),
-        ("sig-long", "§4.2 step 1: signature length, one octet long",
+        ("sig-long", "Section 4.2 step 1: signature length, one octet long",
          lambda m: good(m) + b"\x00", None),
-        ("key-short", "§3: DNSKEY public key one octet short; the "
-         "signature is valid for this RRSIG", good, short_key),
+        ("key-short", "Section 3: DNSKEY public key one octet short; the "
+         "signature verifies under the full-length key", good, short_key),
     ]
 
 
@@ -514,12 +522,15 @@ def section7_text(doc: dict) -> str:
     return "\n".join(blocks)
 
 
+def vectors_json_text(doc: dict) -> str:
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
 def write_outputs(doc: dict, out_dir: str) -> None:
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "vectors.json"), "w",
               encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2, sort_keys=True)
-        fh.write("\n")
+        fh.write(vectors_json_text(doc))
     with open(os.path.join(out_dir, "section7.txt"), "w",
               encoding="utf-8") as fh:
         fh.write(section7_text(doc))

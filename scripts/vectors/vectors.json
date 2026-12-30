@@ -46,7 +46,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-empty-ctx",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 4: ML-DSA half made with the empty context string (as for algorithm 18)",
+      "reason": "Section 4.2 step 4: ML-DSA half made with the empty context string (as for algorithm 18)",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -63,7 +63,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-other-ctx",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 4: ML-DSA half made with the context string of algorithm 239",
+      "reason": "Section 4.2 step 4: ML-DSA half made with the context string of algorithm 239",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -80,7 +80,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-swapped",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 4: halves swapped (sigT || sigPQ)",
+      "reason": "Section 4.2 step 4: halves in the wrong order (sigT || sigPQ instead of sigPQ || sigT)",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -97,7 +97,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-bad-classical",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 5: classical half corrupted, ML-DSA half valid",
+      "reason": "Section 4.2 step 5: classical half corrupted in its low-order octet (still well-formed), ML-DSA half valid",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -114,7 +114,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-bad-mldsa",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 4: ML-DSA half corrupted, classical half valid",
+      "reason": "Section 4.2 step 4: ML-DSA half corrupted, classical half valid",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -131,7 +131,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-sig-short",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 1: signature length, one octet short",
+      "reason": "Section 4.2 step 1: signature length, one octet short",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -148,7 +148,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-sig-long",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a74.2 step 1: signature length, one octet long",
+      "reason": "Section 4.2 step 1: signature length, one octet long",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -165,7 +165,7 @@
       "mldsa_seed_hex": "5302b09d45952feec28bcdd4e7c6b62eea22e73d7d85f149d00241ad4dcb14bc",
       "name": "238-key-short",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 238 (MLDSA44-ECDSAP384SHA384)\nPrivateKey: UwKwnUWVL+7Ci83U58a2Luoi5z19hfFJ0AJBrU3LFLxwZMhrs81OJCTpZAYnflALAlN9UwUFVa5G3QIZdbZHFbAORuPDT8sP2PoOlVN0aGo=\n",
-      "reason": "\u00a73: DNSKEY public key one octet short; the signature is valid for this RRSIG",
+      "reason": "Section 3: DNSKEY public key one octet short; the signature verifies under the full-length key",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -199,7 +199,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-empty-ctx",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 4: ML-DSA half made with the empty context string (as for algorithm 18)",
+      "reason": "Section 4.2 step 4: ML-DSA half made with the empty context string (as for algorithm 18)",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -216,7 +216,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-other-ctx",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 4: ML-DSA half made with the context string of algorithm 238",
+      "reason": "Section 4.2 step 4: ML-DSA half made with the context string of algorithm 238",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -233,7 +233,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-swapped",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 4: halves swapped (sigT || sigPQ)",
+      "reason": "Section 4.2 step 4: halves in the wrong order (sigT || sigPQ instead of sigPQ || sigT)",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -250,11 +250,11 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-bad-classical",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 5: classical half corrupted, ML-DSA half valid",
+      "reason": "Section 4.2 step 5: classical half corrupted in its low-order octet (still well-formed), ML-DSA half valid",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
-      "rrsig": "example.com. 3600 IN RRSIG MX 239 2 3600 1440021600 1438207200 49573 example.com. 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",
+      "rrsig": "example.com. 3600 IN RRSIG MX 239 2 3600 1440021600 1438207200 49573 example.com. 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",
       "signed_data_hex": "000fef0200000e1055d4fc6055b94ce0c1a5076578616d706c6503636f6d00076578616d706c6503636f6d00000f000100000e100014000a046d61696c076578616d706c6503636f6d00"
     },
     {
@@ -267,7 +267,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-bad-mldsa",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 4: ML-DSA half corrupted, classical half valid",
+      "reason": "Section 4.2 step 4: ML-DSA half corrupted, classical half valid",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -284,7 +284,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-sig-short",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 1: signature length, one octet short",
+      "reason": "Section 4.2 step 1: signature length, one octet short",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -301,7 +301,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-sig-long",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a74.2 step 1: signature length, one octet long",
+      "reason": "Section 4.2 step 1: signature length, one octet long",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],
@@ -318,7 +318,7 @@
       "mldsa_seed_hex": "687afcc9476af42b9090db7dc230f509c6c2431c92d59c809da147e35296829c",
       "name": "239-key-short",
       "private_key_file": "Private-key-format: v1.3\nAlgorithm: 239 (MLDSA44-ED448)\nPrivateKey: aHr8yUdq9CuQkNt9wjD1CcbCQxyS1ZyAnaFH41KWgpyoWXmHdAJ7tqki4smbmWvaw4zUaM8072Mm1kpI0EZqKPFayASTxR2uki1p0XjAyVf6bQUwspqYcQw=\n",
-      "reason": "\u00a73: DNSKEY public key one octet short; the signature is valid for this RRSIG",
+      "reason": "Section 3: DNSKEY public key one octet short; the signature verifies under the full-length key",
       "rrset": [
         "example.com. 3600 IN MX 10 mail.example.com."
       ],

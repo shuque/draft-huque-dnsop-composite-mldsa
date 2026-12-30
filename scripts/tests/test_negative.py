@@ -1,5 +1,3 @@
-import subprocess
-
 import dns.rdata
 import dns.rdataclass
 import dns.rdatatype
@@ -69,7 +67,9 @@ def test_negative_metadata(doc):
             assert v["expect"] == "valid" and v["deterministic"]
         else:
             assert v["expect"] == "invalid" and not v["deterministic"]
-            assert v["reason"].startswith("§") and "\n" not in v["reason"]
+            assert v["reason"].startswith("Section ")
+            assert "\n" not in v["reason"]
+            v["reason"].encode("ascii")
 
 
 def test_negatives_fail(doc):
@@ -135,9 +135,33 @@ def test_swapped_and_lengths(doc):
         assert short == good[:-1] and long_ == good + b"\x00"
 
 
-def test_section7_unchanged(doc):
-    committed = subprocess.run(
-        ["git", "show", "HEAD:scripts/vectors/section7.txt"],
-        capture_output=True, text=True, check=True,
-        cwd=cv.os.path.dirname(cv.os.path.abspath(cv.__file__))).stdout
-    assert cv.section7_text(doc) == committed
+ED448_L = 2**446 - int("13818066809895115352007386748515426880336692"
+                       "474882178609894547503885")
+
+
+def test_bad_classical_flip_offsets(doc):
+    vecs = _by_name(doc)
+    for n, offset in ((238, 2515), (239, 2420 + 57)):
+        good = _fields(vecs["%d-example" % n])["rrsig"].signature
+        bad = _fields(vecs["%d-bad-classical" % n])["rrsig"].signature
+        diffs = [i for i in range(len(good)) if good[i] != bad[i]]
+        assert diffs == [offset]
+        assert good[offset] ^ bad[offset] == 0x01
+    # Ed448: S must still be a canonical scalar (< L), so that the
+    # signature fails the verification equation, not the range check.
+    s_octets = bad[2420 + 57:]
+    assert int.from_bytes(s_octets, "little") < ED448_L
+
+
+def test_section7_matches_working_tree(doc):
+    vdir = cv.os.path.join(cv.os.path.dirname(cv.os.path.abspath(
+        cv.__file__)), "vectors")
+    with open(cv.os.path.join(vdir, "section7.txt"), "rb") as fh:
+        assert cv.section7_text(doc).encode("utf-8") == fh.read()
+
+
+def test_vectors_json_matches_working_tree(doc):
+    vdir = cv.os.path.join(cv.os.path.dirname(cv.os.path.abspath(
+        cv.__file__)), "vectors")
+    with open(cv.os.path.join(vdir, "vectors.json"), "rb") as fh:
+        assert cv.vectors_json_text(doc).encode("utf-8") == fh.read()

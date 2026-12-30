@@ -26,9 +26,9 @@ func main() {
 	for _, r := range results {
 		fmt.Println(r)
 	}
-	code := Exit(results, doc)
-	if code != 0 && len(results) == 0 {
-		fmt.Fprintln(os.Stderr, "FAIL: no vectors")
+	code, reason := ExitStatus(results, doc)
+	if code != 0 {
+		fmt.Fprintln(os.Stderr, "FAIL:", reason)
 	}
 	os.Exit(code)
 }
