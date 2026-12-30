@@ -1,3 +1,5 @@
 *.html
 docs/superpowers/
 .superpowers/
+__pycache__/
+.pytest_cache/
